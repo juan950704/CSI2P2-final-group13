@@ -43,15 +43,14 @@ build_room_views(ViewManager &VM) {
 	for(int i = 0; i < 8; ++i)
 		VM.get_view(ids[i])->wall_text = std::to_string(i + 1);
 
-	// 隔間門（藍色、不顯示文字）：隔間一南牆(3)的左邊 <-> 隔間二北牆(5)的右邊
-	const ALLEGRO_COLOR door_color = al_map_rgb(50, 110, 220);
-	Hotspot door1 = make_hotspot(360, 200, 520, 640, "", "R2_N");
+	// 隔間門（不顯示文字，3 號門 #5CADAD、5 號門 #BBFFFF）：隔間一南牆(3)的最左邊 <-> 隔間二北牆(5)的最右邊（箭頭會蓋在門上，點箭頭優先轉向）
+	Hotspot door1 = make_hotspot(0, 200, 160, 640, "", "R2_N");
 	door1.has_color = true;
-	door1.color = door_color;
+	door1.color = al_map_rgb(0x5C, 0xAD, 0xAD); // #5CADAD
 	VM.add_hotspot("R1_S", door1);
-	Hotspot door2 = make_hotspot(760, 200, 920, 640, "", "R1_S");
+	Hotspot door2 = make_hotspot(1120, 200, 1280, 640, "", "R1_S");
 	door2.has_color = true;
-	door2.color = door_color;
+	door2.color = al_map_rgb(0xBB, 0xFF, 0xFF); // #BBFFFF
 	VM.add_hotspot("R2_N", door2);
 
 	// 遊戲開始時看的方向

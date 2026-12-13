@@ -8,8 +8,16 @@
 #include <allegro5/allegro_ttf.h>
 
 namespace ViewSetting {
-	constexpr int arrow_size = 50;   // 箭頭按鈕的寬
+	constexpr int arrow_size = 50;   // 返回按鈕的高
 	constexpr int arrow_margin = 10; // 按鈕離視窗邊緣的距離
+	constexpr int turn_diameter = 64; // 左右轉向圓形按鈕的直徑
+}
+
+// 滑鼠是否在 r 的內切圓裡（圓形按鈕用）
+static bool
+in_circle(const Point &m, const Rectangle &r) {
+	double radius = (r.x2 - r.x1) / 2;
+	return Point::dist2(m, Point(r.center_x(), r.center_y())) <= radius * radius;
 }
 
 ViewManager::~ViewManager() {
@@ -26,8 +34,9 @@ ViewManager::init() {
 	const int W = DC->window_width, H = DC->window_height;
 	using namespace ViewSetting;
 	// 左右箭頭：畫面左右兩側中間；返回：畫面下方中間
-	btn_left = Rectangle(arrow_margin, H / 2 - arrow_size, arrow_margin + arrow_size, H / 2 + arrow_size);
-	btn_right = Rectangle(W - arrow_margin - arrow_size, H / 2 - arrow_size, W - arrow_margin, H / 2 + arrow_size);
+	// 左右轉向：圓形按鈕，放在畫面最下方的左右兩角（Rectangle 只用來記錄外框）
+	btn_left = Rectangle(arrow_margin, H - arrow_margin - turn_diameter, arrow_margin + turn_diameter, H - arrow_margin);
+	btn_right = Rectangle(W - arrow_margin - turn_diameter, H - arrow_margin - turn_diameter, W - arrow_margin, H - arrow_margin);
 	btn_back = Rectangle(W / 2 - arrow_size * 2, H - arrow_margin - arrow_size, W / 2 + arrow_size * 2, H - arrow_margin);
 
 	views.clear();
@@ -117,8 +126,8 @@ ViewManager::update() {
 
 	// 箭頭／返回按鈕優先
 	if(!v->is_closeup) {
-		if(m.overlap(btn_left)) { go_to(v->left); return; }
-		if(m.overlap(btn_right)) { go_to(v->right); return; }
+		if(in_circle(m, btn_left)) { go_to(v->left); return; }
+		if(in_circle(m, btn_right)) { go_to(v->right); return; }
 	} else if(m.overlap(btn_back)) {
 		go_to(v->parent);
 		return;
@@ -139,10 +148,11 @@ ViewManager::update() {
 static void
 draw_arrow_button(const Rectangle &r, int dir, bool hover) {
 	// dir: 0 = 左, 1 = 右, 2 = 下
-	ALLEGRO_COLOR bg = hover ? al_map_rgb(230, 140, 0) : al_map_rgba(0, 0, 0, 90);
+	ALLEGRO_COLOR bg = hover ? al_map_rgb(230, 140, 0) : al_map_rgb(0xBE, 0xBE, 0xBE); // 平常 #BEBEBE，滑鼠移上去變橘色
 	ALLEGRO_COLOR fg = al_map_rgb(255, 255, 255);
-	al_draw_filled_rounded_rectangle(r.x1, r.y1, r.x2, r.y2, 8, 8, bg);
 	float cx = r.center_x(), cy = r.center_y();
+	if(dir == 2) al_draw_filled_rounded_rectangle(r.x1, r.y1, r.x2, r.y2, 8, 8, bg);
+	else al_draw_filled_circle(cx, cy, (r.x2 - r.x1) / 2, bg); // 左右轉向是圓形
 	float s = 14;
 	if(dir == 0) al_draw_filled_triangle(cx - s, cy, cx + s * 0.7f, cy - s, cx + s * 0.7f, cy + s, fg);
 	else if(dir == 1) al_draw_filled_triangle(cx + s, cy, cx - s * 0.7f, cy - s, cx - s * 0.7f, cy + s, fg);
@@ -193,8 +203,8 @@ ViewManager::draw() {
 
 	// 按鈕
 	if(!v->is_closeup) {
-		draw_arrow_button(btn_left, 0, m.overlap(btn_left));
-		draw_arrow_button(btn_right, 1, m.overlap(btn_right));
+		draw_arrow_button(btn_left, 0, in_circle(m, btn_left));
+		draw_arrow_button(btn_right, 1, in_circle(m, btn_right));
 	} else {
 		draw_arrow_button(btn_back, 2, m.overlap(btn_back));
 	}
