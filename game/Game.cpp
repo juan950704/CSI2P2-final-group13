@@ -1,12 +1,10 @@
 #include "Game.h"
 #include "Utils.h"
 #include "data/DataCenter.h"
-#include "data/OperationCenter.h"
 #include "data/SoundCenter.h"
 #include "data/ImageCenter.h"
 #include "data/FontCenter.h"
-#include "Player.h"
-#include "Level.h"
+#include "view/ViewManager.h"
 #include <allegro5/allegro_primitives.h>
 #include <allegro5/allegro_font.h>
 #include <allegro5/allegro_ttf.h>
@@ -17,9 +15,6 @@
 
 // fixed settings
 constexpr char game_icon_img_path[] = "./assets/image/game_icon.png";
-constexpr char game_start_sound_path[] = "./assets/sound/growl.wav";
-constexpr char background_img_path[] = "./assets/image/StartBackground.jpg";
-constexpr char background_sound_path[] = "./assets/sound/BackgroundMusic.ogg";
 
 /**
  * @brief Game entry.
@@ -67,7 +62,7 @@ Game::execute() {
  * @brief Initialize all allegro addons and the game body.
  * @details Only one timer is created since a game and all its data should be processed synchronously.
  */
-Game::Game(bool testMode) {
+Game::Game(bool testMode) : view_manager(nullptr) {
 	DataCenter *DC = DataCenter::get_instance();
 	GAME_ASSERT(al_init(), "failed to initialize allegro.");
 
@@ -115,7 +110,6 @@ Game::Game(bool testMode) {
  */
 void
 Game::game_init() {
-	DataCenter *DC = DataCenter::get_instance();
 	SoundCenter *SC = SoundCenter::get_instance();
 	ImageCenter *IC = ImageCenter::get_instance();
 	FontCenter *FC = FontCenter::get_instance();
@@ -135,13 +129,10 @@ Game::game_init() {
 	// init font setting
 	FC->init();
 
-	ui = new UI();
-	ui->init();
-
-	DC->level->init();
+	view_manager = new ViewManager();
+	view_manager->init();
 
 	// game start
-	background = IC->get(background_img_path);
 	debug_log("Game state: change to START\n");
 	state = STATE::START;
 	al_start_timer(timer);
@@ -156,65 +147,36 @@ Game::game_init() {
 bool
 Game::game_update() {
 	DataCenter *DC = DataCenter::get_instance();
-	OperationCenter *OC = OperationCenter::get_instance();
 	SoundCenter *SC = SoundCenter::get_instance();
-	static ALLEGRO_SAMPLE_INSTANCE *background = nullptr;
 
 	switch(state) {
 		case STATE::START: {
-			static bool is_played = false;
-			static ALLEGRO_SAMPLE_INSTANCE *instance = nullptr;
-			if(!is_played) {
-				instance = SC->play(game_start_sound_path, ALLEGRO_PLAYMODE_ONCE);
-				DC->level->load_level(1);
-				is_played = true;
-			}
-
-			if(!SC->is_playing(instance)) {
-				debug_log("<Game> state: change to LEVEL\n");
-				state = STATE::LEVEL;
-			}
+			// TODO: 開始畫面（主選單、遊戲規則）之後做在這裡
+			debug_log("<Game> state: change to ROOM\n");
+			state = STATE::ROOM;
 			break;
-		} case STATE::LEVEL: {
-			static bool BGM_played = false;
-			if(!BGM_played) {
-				background = SC->play(background_sound_path, ALLEGRO_PLAYMODE_LOOP);
-				BGM_played = true;
-			}
-
+		} case STATE::ROOM: {
 			if(DC->key_state[ALLEGRO_KEY_P] && !DC->prev_key_state[ALLEGRO_KEY_P]) {
-				SC->toggle_playing(background);
 				debug_log("<Game> state: change to PAUSE\n");
 				state = STATE::PAUSE;
-			}
-			if(DC->level->remain_monsters() == 0 && DC->monsters.size() == 0) {
-				debug_log("<Game> state: change to END\n");
-				state = STATE::END;
-			}
-			if(DC->player->HP == 0) {
-				debug_log("<Game> state: change to END\n");
-				state = STATE::END;
 			}
 			break;
 		} case STATE::PAUSE: {
 			if(DC->key_state[ALLEGRO_KEY_P] && !DC->prev_key_state[ALLEGRO_KEY_P]) {
-				SC->toggle_playing(background);
-				debug_log("<Game> state: change to LEVEL\n");
-				state = STATE::LEVEL;
+				debug_log("<Game> state: change to ROOM\n");
+				state = STATE::ROOM;
 			}
 			break;
 		} case STATE::END: {
 			return false;
 		}
 	}
-	// If the game is not paused, we should progress update.
-	if(state != STATE::PAUSE) {
-		DC->player->update();
+	if(state == STATE::ROOM) {
 		SC->update();
-		ui->update();
-		if(state != STATE::START) {
-			DC->level->update();
-			OC->update();
+		view_manager->update();
+		if(view_manager->quit_requested) {
+			debug_log("<Game> state: change to END\n");
+			state = STATE::END;
 		}
 	}
 	// game_update is finished. The states of current frame will be previous states of the next frame.
@@ -229,50 +191,25 @@ Game::game_update() {
 void
 Game::game_draw() {
 	DataCenter *DC = DataCenter::get_instance();
-	OperationCenter *OC = OperationCenter::get_instance();
 	FontCenter *FC = FontCenter::get_instance();
 
 	// Flush the screen first.
 	al_clear_to_color(al_map_rgb(100, 100, 100));
-	if(state != STATE::END) {
-		// background
-		al_draw_bitmap(background, 0, 0, 0);
-		if(DC->game_field_length < DC->window_width)
-			al_draw_filled_rectangle(
-				DC->game_field_length, 0,
-				DC->window_width, DC->window_height,
-				al_map_rgb(100, 100, 100));
-		if(DC->game_field_length < DC->window_height)
-			al_draw_filled_rectangle(
-				0, DC->game_field_length,
-				DC->window_width, DC->window_height,
-				al_map_rgb(100, 100, 100));
-		// user interface
-		if(state != STATE::START) {
-			DC->level->draw();
-			ui->draw();
-			OC->draw();
-		}
-	}
-	switch(state) {
-		case STATE::START: {
-		} case STATE::LEVEL: {
-			break;
-		} case STATE::PAUSE: {
-			// game layout cover
-			al_draw_filled_rectangle(0, 0, DC->window_width, DC->window_height, al_map_rgba(50, 50, 50, 64));
-			al_draw_text(
-				FC->caviar_dreams[FontSize::LARGE], al_map_rgb(255, 255, 255),
-				DC->window_width/2., DC->window_height/2.,
-				ALLEGRO_ALIGN_CENTRE, "GAME PAUSED");
-			break;
-		} case STATE::END: {
-		}
+	if(state == STATE::ROOM || state == STATE::PAUSE)
+		view_manager->draw();
+	if(state == STATE::PAUSE) {
+		// game layout cover
+		al_draw_filled_rectangle(0, 0, DC->window_width, DC->window_height, al_map_rgba(50, 50, 50, 64));
+		al_draw_text(
+			FC->caviar_dreams[FontSize::LARGE], al_map_rgb(255, 255, 255),
+			DC->window_width/2., DC->window_height/2.,
+			ALLEGRO_ALIGN_CENTRE, "GAME PAUSED");
 	}
 	al_flip_display();
 }
 
 Game::~Game() {
+	delete view_manager;
 	if(display) al_destroy_display(display);
 	if(timer) al_destroy_timer(timer);
 	if(event_queue) al_destroy_event_queue(event_queue);
