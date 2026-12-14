@@ -10,7 +10,7 @@
 /**
  * @brief 畫面上一塊可以點擊的區域（熱點）。
  * @details 點擊後如果 target 不是空字串，就切換到 target 這個視角；
- * 如果有設定 on_click，也會呼叫它（之後撿道具、解謎機關可以用這個）。
+ * 如果有設定 on_click，也會呼叫它（解謎機關可以用這個）；撿道具用 ViewManager::add_pickup()。
  */
 struct Hotspot
 {
@@ -18,8 +18,14 @@ struct Hotspot
 	std::string label;                // 滑鼠移上去時顯示的名稱，空字串就不顯示任何字
 	bool has_color = false;           // true：用 color 把整塊範圍塗滿（還沒有圖時用來畫門之類的東西）
 	ALLEGRO_COLOR color;
+	std::vector<float> shape;         // 有 4 個點（8 個數字）時，has_color 改畫成這個四邊形（例如側牆上的門）；點擊範圍還是 area
 	std::string target;               // 點擊後要切換到的 view id，空字串表示不切換
 	std::function<void()> on_click;   // 額外動作，可以不設定
+	std::string id;                   // 熱點名稱，用 ViewManager::set_hotspot_enabled() 開關時要用，可以不設定
+	bool enabled = true;              // false：不畫也不能點（例如道具撿走之後）
+	// 手上拿著道具點這個熱點時呼叫，參數是道具 id；回傳 true 表示有用（道具會放下），false 會顯示 "Nothing happens."
+	// 沒設定的話，拿著道具點擊就跟平常一樣
+	std::function<bool(const std::string &item_id)> on_use;
 };
 
 /**
@@ -37,6 +43,8 @@ struct View
 	bool is_closeup = false;
 	std::string left, right;          // 主要視角：左右箭頭要轉到的 view id
 	std::string parent;               // 特寫視角：返回按鈕要回到的 view id
+	bool mirror_left = false;         // 主要視角：左邊角落有斜放的鏡子（沒背景圖時畫 #ECFFFF 鏡面）
+	bool mirror_right = false;        // 主要視角：右邊角落有斜放的鏡子
 	std::vector<Hotspot> hotspots;
 };
 

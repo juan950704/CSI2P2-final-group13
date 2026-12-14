@@ -7,7 +7,7 @@
  * @details
  * - 主要視角的 id 格式：<隔間>_<方位>，例如 R1_N（隔間一朝北）。
  * - 特寫視角的 id 格式：<所在視角>_<物件>，例如 R1_N_box1。
- * - 熱點座標是視窗座標（1280 x 720，在 data/DataCenter.cpp 設定）。換上真正的背景圖後，按 F1 打開除錯模式，
+ * - 熱點座標是視窗座標，但右邊 220 是右側欄，場景範圍是 x 0 ~ 1060、y 0 ~ 720；正面牆的範圍用 VM.front_wall() 查。換上真正的背景圖後，按 F1 打開除錯模式，
  *   看滑鼠座標來調整每個熱點的範圍。
  * - 背景圖：設定 VM.get_view("R1_N")->image_path = "./assets/image/room/R1_N.png"; 即可，
  *   圖會自動縮放成整個視窗大小。
@@ -43,15 +43,49 @@ build_room_views(ViewManager &VM) {
 	for(int i = 0; i < 8; ++i)
 		VM.get_view(ids[i])->wall_text = std::to_string(i + 1);
 
-	// 隔間門（不顯示文字，3 號門 #5CADAD、5 號門 #BBFFFF）：隔間一南牆(3)的最左邊 <-> 隔間二北牆(5)的最右邊（箭頭會蓋在門上，點箭頭優先轉向）
-	Hotspot door1 = make_hotspot(0, 200, 160, 640, "", "R2_N");
+	// 方位（使用者的平面圖）：隔間一在右、隔間二在左，兩個隔間共用的中間那道牆 = 隔間一的南牆(3) = 隔間二的北牆(5)。
+	// 兩扇門：
+	//   1. 隔間門：在中間那道牆的東端，兩面各畫一扇
+	//      隔間一那面淡咖啡色 #C8A27A：朝南(3)正面牆最左邊；朝東(2)時在右邊側牆
+	//      隔間二那面 #ECFFFF：朝北(5)正面牆最右邊；朝東(6)時在左邊側牆
+	//   2. 出口門（偽裝成鏡子，#ECFFFF）：隔間一西牆(4)的南端 -> 朝西(4)正面牆最左邊；朝南(3)時在右邊側牆
+	const ALLEGRO_COLOR mirror_color = al_map_rgb(0xEC, 0xFF, 0xFF); // #ECFFFF，和鏡子同色
+	const ALLEGRO_COLOR door1_color = al_map_rgb(0xC8, 0xA2, 0x7A);  // 淡咖啡色 #C8A27A
+	Hotspot door1 = make_hotspot(0, 0, 0, 0, "", "R2_N");
+	door1.area = VM.front_door_area(85, 245); // 高度是牆高的 2/3
 	door1.has_color = true;
-	door1.color = al_map_rgb(0x5C, 0xAD, 0xAD); // #5CADAD
+	door1.color = door1_color;
 	VM.add_hotspot("R1_S", door1);
-	Hotspot door2 = make_hotspot(1120, 200, 1280, 640, "", "R1_S");
+	VM.add_hotspot("R1_E", VM.make_side_door(false, door1_color, "R2_N"));
+	Hotspot door2 = make_hotspot(0, 0, 0, 0, "", "R1_S");
+	door2.area = VM.front_door_area(815, 975); // 高度是牆高的 2/3
 	door2.has_color = true;
-	door2.color = al_map_rgb(0xBB, 0xFF, 0xFF); // #BBFFFF
+	door2.color = mirror_color;
 	VM.add_hotspot("R2_N", door2);
+	VM.add_hotspot("R2_E", VM.make_side_door(true, mirror_color, "R1_S"));
+
+	// 出口門：還沒做開門的條件，先鎖著
+	Hotspot exit_door = make_hotspot(0, 0, 0, 0, "", "");
+	exit_door.area = VM.front_door_area(85, 245); // 高度是牆高的 2/3
+	exit_door.has_color = true;
+	exit_door.color = mirror_color;
+	exit_door.on_click = [&VM]() { VM.show_message("It's locked."); };
+	VM.add_hotspot("R1_W", exit_door);
+	Hotspot exit_side = VM.make_side_door(false, mirror_color, "");
+	exit_side.on_click = exit_door.on_click;
+	VM.add_hotspot("R1_S", exit_side);
+
+	// 鏡子：斜放在角落。每個角落會出現在相鄰的兩個視角裡（例如西北角 = 朝北的左邊 = 朝西的右邊）
+	auto mirror_at = [&VM](const std::string &room, const std::string &corner) {
+		// corner：NW、NE、SE、SW
+		if(corner == "NW") { VM.get_view(room + "_N")->mirror_left = true;  VM.get_view(room + "_W")->mirror_right = true; }
+		if(corner == "NE") { VM.get_view(room + "_E")->mirror_left = true;  VM.get_view(room + "_N")->mirror_right = true; }
+		if(corner == "SE") { VM.get_view(room + "_S")->mirror_left = true;  VM.get_view(room + "_E")->mirror_right = true; }
+		if(corner == "SW") { VM.get_view(room + "_W")->mirror_left = true;  VM.get_view(room + "_S")->mirror_right = true; }
+	};
+	mirror_at("R1", "NW");
+	mirror_at("R2", "NW");
+	mirror_at("R2", "SW");
 
 	// 遊戲開始時看的方向
 	VM.go_to("R1_N");

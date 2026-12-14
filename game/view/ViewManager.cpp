@@ -6,11 +6,15 @@
 #include <allegro5/allegro_primitives.h>
 #include <allegro5/allegro_font.h>
 #include <allegro5/allegro_ttf.h>
+#include <utility>
+#include <vector>
+#include <algorithm>
 
 namespace ViewSetting {
 	constexpr int arrow_size = 50;   // 返回按鈕的高
 	constexpr int arrow_margin = 10; // 按鈕離視窗邊緣的距離
 	constexpr int turn_diameter = 64; // 左右轉向圓形按鈕的直徑
+	constexpr int sidebar_w = 220;    // 右側欄的寬度（選單按鈕、遊戲時間、物品欄）
 }
 
 // 滑鼠是否在 r 的內切圓裡（圓形按鈕用）
@@ -31,13 +35,23 @@ ViewManager::init() {
 		GAME_ASSERT(big_font != nullptr, "cannot load big font for ViewManager.");
 	}
 	DataCenter *DC = DataCenter::get_instance();
-	const int W = DC->window_width, H = DC->window_height;
 	using namespace ViewSetting;
-	// 左右箭頭：畫面左右兩側中間；返回：畫面下方中間
-	// 左右轉向：圓形按鈕，放在畫面最下方的左右兩角（Rectangle 只用來記錄外框）
-	btn_left = Rectangle(arrow_margin, H - arrow_margin - turn_diameter, arrow_margin + turn_diameter, H - arrow_margin);
-	btn_right = Rectangle(W - arrow_margin - turn_diameter, H - arrow_margin - turn_diameter, W - arrow_margin, H - arrow_margin);
+	const int H = DC->window_height;
+	// 場景只畫在左邊，右邊 sidebar_w 是右側欄；以下的 W 指場景的寬
+	scene_w = DC->window_width - sidebar_w;
+	const int W = scene_w;
+	// 左右轉向：圓形按鈕，放在場景最下方的左右兩角（Rectangle 只用來記錄外框）；返回：場景下方中間
+	// 左右轉向的圓形按鈕放在右側欄最下面，左右並排
+	const double sb_cx = W + sidebar_w / 2., by2 = H - 14, by1 = by2 - turn_diameter;
+	btn_left = Rectangle(sb_cx - 14 - turn_diameter, by1, sb_cx - 14, by2);
+	btn_right = Rectangle(sb_cx + 14, by1, sb_cx + 14 + turn_diameter, by2);
 	btn_back = Rectangle(W / 2 - arrow_size * 2, H - arrow_margin - arrow_size, W / 2 + arrow_size * 2, H - arrow_margin);
+
+	// 右側欄：最上面選單按鈕，下面遊戲時間，再下面「ITEMS」標題和物品欄
+	btn_menu = Rectangle(W + 30, 15, W + sidebar_w - 30, 60);
+	inventory.init(Rectangle(W + 10, 195, W + sidebar_w - 10, H - 14 - turn_diameter - 18));
+	inventory.tooltip_x = W - 8;
+	play_frames = 0;
 
 	views.clear();
 	build_room_views(*this);
@@ -102,10 +116,67 @@ ViewManager::add_hotspot(const std::string &view_id, const Hotspot &hotspot) {
 }
 
 void
+ViewManager::set_hotspot_enabled(const std::string &view_id, const std::string &hotspot_id, bool enabled) {
+	View *v = get_view(view_id);
+	GAME_ASSERT(v != nullptr, "view not found: %s", view_id.c_str());
+	for(Hotspot &h : v->hotspots)
+		if(h.id == hotspot_id) h.enabled = enabled;
+}
+
+void
+ViewManager::add_pickup(const std::string &view_id, int x1, int y1, int x2, int y2, const std::string &item_id) {
+	const ItemInfo *info = inventory.get_info(item_id);
+	GAME_ASSERT(info != nullptr, "item not defined: %s", item_id.c_str());
+	Hotspot h;
+	h.area = Rectangle(x1, y1, x2, y2);
+	h.label = info->name;
+	h.id = item_id;
+	h.on_click = [this, view_id, item_id]() {
+		inventory.add(item_id);
+		set_hotspot_enabled(view_id, item_id, false);
+		show_message("Got: " + inventory.get_info(item_id)->name);
+	};
+	add_hotspot(view_id, h);
+}
+
+void
+ViewManager::add_item_closeup(const std::string &item_id, ALLEGRO_COLOR color) {
+	const ItemInfo *info = inventory.get_info(item_id);
+	GAME_ASSERT(info != nullptr && !info->closeup.empty(), "item %s has no closeup id.", item_id.c_str());
+	add_closeup(info->closeup, info->name, "", color);
+	item_closeups.insert(info->closeup);
+}
+
+void
+ViewManager::open_item_closeup(const std::string &item_id) {
+	const ItemInfo *info = inventory.get_info(item_id);
+	if(info->closeup.empty()) {
+		show_message(info->name);
+		return;
+	}
+	// 從另一個道具特寫打開時，返回要回到更早的那個視角，不要回到道具特寫
+	std::string back_to = current;
+	if(item_closeups.count(current)) back_to = get_view(current)->parent;
+	View *cv = get_view(info->closeup);
+	GAME_ASSERT(cv != nullptr, "item closeup view not found: %s", info->closeup.c_str());
+	if(cv->id == current) return;
+	cv->parent = back_to;
+	go_to(cv->id);
+}
+
+void
+ViewManager::show_message(const std::string &text) {
+	message = text;
+	message_timer = static_cast<int>(DataCenter::get_instance()->FPS * 2.5);
+}
+
+void
 ViewManager::update() {
 	DataCenter *DC = DataCenter::get_instance();
 	if(DC->key_state[ALLEGRO_KEY_F1] && !DC->prev_key_state[ALLEGRO_KEY_F1])
 		debug_mode = !debug_mode;
+	if(message_timer > 0) --message_timer;
+	++play_frames; // 只有在房間裡（沒暫停）才會呼叫 update()，所以暫停時不計時
 
 	View *v = get_view(current);
 	// 鍵盤也可以轉向／返回：左右方向鍵、下方向鍵或 Esc
@@ -121,28 +192,180 @@ ViewManager::update() {
 	}
 
 	// 只處理「這一幀剛按下」的左鍵，避免切換後同一次點擊又觸發新畫面的熱點
-	if(!(DC->mouse_state[1] && !DC->prev_mouse_state[1])) return;
 	const Point &m = DC->mouse;
+	// 右鍵：放下手上的道具
+	if(DC->mouse_state[2] && !DC->prev_mouse_state[2]) inventory.selected = -1;
+	if(!(DC->mouse_state[1] && !DC->prev_mouse_state[1])) return;
 
-	// 箭頭／返回按鈕優先
-	if(!v->is_closeup) {
-		if(in_circle(m, btn_left)) { go_to(v->left); return; }
-		if(in_circle(m, btn_right)) { go_to(v->right); return; }
-	} else if(m.overlap(btn_back)) {
+	// 右側欄：點到這裡就不會再點到場景
+	if(m.x >= scene_w) {
+		if(m.overlap(btn_menu)) { menu_requested = true; return; }
+		if(!v->is_closeup) {
+			if(in_circle(m, btn_left)) { go_to(v->left); return; }
+			if(in_circle(m, btn_right)) { go_to(v->right); return; }
+		}
+		if(!inventory.contains(m)) return;
+		if(inventory.on_scroll_up(m)) { inventory.scroll(-1); return; }
+		if(inventory.on_scroll_down(m)) { inventory.scroll(1); return; }
+		int i = inventory.item_at(m);
+		if(i < 0) return;
+		int sel = inventory.selected;
+		if(sel < 0) {
+			inventory.selected = i;                    // 拿起道具
+		} else if(sel == i) {
+			inventory.selected = -1;                   // 再點一次：打開道具特寫
+			open_item_closeup(inventory.item(i));
+		} else {
+			std::string a = inventory.item(sel), b = inventory.item(i); // 拿著 a 點 b：組合
+			inventory.selected = -1;
+			if(!inventory.try_combine(a, b)) show_message("These can't be combined.");
+		}
+		return;
+	}
+
+	// 返回按鈕優先
+	if(v->is_closeup && m.overlap(btn_back)) {
 		go_to(v->parent);
 		return;
 	}
 
 	// 熱點：後加入的畫在上面，所以從後面找
 	for(auto it = v->hotspots.rbegin(); it != v->hotspots.rend(); ++it) {
-		if(!m.overlap(it->area)) continue;
+		if(!it->enabled || !m.overlap(it->area)) continue;
 		// 先複製一份，因為 on_click 或 go_to 之後 v 的內容可能被改變
 		Hotspot h = *it;
 		debug_log("<ViewManager> clicked hotspot: %s\n", h.label.c_str());
+		// 手上拿著道具，而且這個熱點可以使用道具
+		std::string held = inventory.selected_id();
+		if(!held.empty() && h.on_use) {
+			if(h.on_use(held)) inventory.selected = -1;
+			else show_message("Nothing happens.");
+			return;
+		}
 		if(h.on_click) h.on_click();
 		if(!h.target.empty()) go_to(h.target);
 		return;
 	}
+}
+
+// 鏡子和門的高度：佔牆高的 2/3，下緣貼地板，不碰到天花板
+static constexpr double object_ratio = 2.0 / 3.0;
+
+/**
+ * @brief 左邊側牆上某個 x 的位置，牆的上緣（天花板斜線）和下緣（地板斜線）的 y。右邊側牆用 scene_w - x 鏡像。
+ */
+void
+ViewManager::side_wall_span(double x, double &top, double &bottom) const {
+	const int H = DataCenter::get_instance()->window_height;
+	Rectangle f = front_wall();
+	double t = (f.x1 - x) / f.x1;   // 0：正面牆的邊；1：畫面邊緣
+	top = f.y1 * (1 - t);
+	bottom = f.y2 + (H - f.y2) * t;
+}
+
+/**
+ * @brief 沒有背景圖時，畫出微 3D 的房間：正面的牆、兩側的牆、天花板和地板（單點透視），有鏡子的角落畫上鏡面（#ECFFFF）。
+ * @details 正面牆的範圍是 front_wall()。
+ */
+void
+ViewManager::draw_room_frame(const View &v, int W, int H) {
+	const ALLEGRO_COLOR line = al_map_rgb(30, 30, 30);
+	const ALLEGRO_COLOR side = al_map_rgb(225, 225, 225);    // 側牆稍微暗一點
+	const ALLEGRO_COLOR floor = al_map_rgb(205, 205, 205);   // 地板再暗一點
+	const ALLEGRO_COLOR ceiling = al_map_rgb(240, 240, 240); // 天花板
+	Rectangle f = front_wall();
+	// 側牆
+	al_draw_filled_rectangle(0, 0, f.x1, H, side);
+	al_draw_filled_rectangle(f.x2, 0, W, H, side);
+	// 天花板、地板：梯形 = 兩個三角形
+	draw_quad({0, 0, static_cast<float>(W), 0, static_cast<float>(f.x2), static_cast<float>(f.y1),
+		static_cast<float>(f.x1), static_cast<float>(f.y1)}, ceiling, line, 0);
+	draw_quad({static_cast<float>(f.x1), static_cast<float>(f.y2), static_cast<float>(f.x2), static_cast<float>(f.y2),
+		static_cast<float>(W), static_cast<float>(H), 0, static_cast<float>(H)}, floor, line, 0);
+	// 線條：正面牆的四邊、天花板和地板的四條斜線
+	al_draw_rectangle(f.x1, f.y1, f.x2, f.y2, line, 4);
+	al_draw_line(f.x1, f.y1, 0, 0, line, 4);
+	al_draw_line(f.x2, f.y1, W, 0, line, 4);
+	al_draw_line(f.x1, f.y2, 0, H, line, 4);
+	al_draw_line(f.x2, f.y2, W, H, line, 4);
+
+	// 鏡子：斜放在角落，從側牆跨到正面牆的邊上；高度是牆高的 2/3，下緣貼地板
+	auto draw_mirror = [&](bool left) {
+		// 鏡子左右兩邊都是直的：外側那邊離畫面邊緣留一點，露出一截側牆
+		const double in = f.x1 + 65;    // 鏡子靠正面牆那一邊的 x（左邊的情況），在正面牆上
+		const double out = f.x1 * 0.4;  // 鏡子靠側牆那一邊的 x，在側牆上
+		const double in_top = f.y2 - object_ratio * (f.y2 - f.y1);
+		double out_wall_top, out_bottom;
+		side_wall_span(out, out_wall_top, out_bottom);
+		const double out_top = out_bottom - object_ratio * (out_bottom - out_wall_top);
+		std::vector<float> pts = {
+			static_cast<float>(out), static_cast<float>(out_top),
+			static_cast<float>(in), static_cast<float>(in_top),
+			static_cast<float>(in), static_cast<float>(f.y2),      // 貼齊正面牆和地板的交界線
+			static_cast<float>(out), static_cast<float>(out_bottom) // 貼著地板斜線
+		};
+		if(!left) for(int i = 0; i < 8; i += 2) pts[i] = W - pts[i];
+		draw_quad(pts, al_map_rgb(0xEC, 0xFF, 0xFF) /* #ECFFFF */, al_map_rgb(150, 190, 190), 4);
+	};
+	if(v.mirror_left) draw_mirror(true);
+	if(v.mirror_right) draw_mirror(false);
+}
+
+/**
+ * @brief 畫四邊形（4 個點，順時針或逆時針都可以）：拆成兩個三角形來填色，再畫外框。
+ */
+void
+draw_quad(const std::vector<float> &p, ALLEGRO_COLOR fill, ALLEGRO_COLOR outline, float thickness) {
+	al_draw_filled_triangle(p[0], p[1], p[2], p[3], p[4], p[5], fill);
+	al_draw_filled_triangle(p[0], p[1], p[4], p[5], p[6], p[7], fill);
+	if(thickness > 0) al_draw_polygon(p.data(), 4, ALLEGRO_LINE_JOIN_ROUND, outline, thickness, 1);
+}
+
+/**
+ * @brief 正面牆上的門：x 從 x1 到 x2，下緣貼地板，高度是牆高的 2/3。
+ */
+Rectangle
+ViewManager::front_door_area(double x1, double x2) const {
+	Rectangle f = front_wall();
+	return Rectangle(x1, f.y2 - object_ratio * (f.y2 - f.y1), x2, f.y2);
+}
+
+/**
+ * @brief 側牆上靠近轉角的門（從正面牆的門延伸過來，轉到隔壁視角時會在側牆上看到）。
+ * @param left true：門在左邊側牆；false：右邊側牆
+ * @param depth 門在側牆上佔的寬度（畫面上的像素），預設 -1 表示整面側牆
+ */
+Hotspot
+ViewManager::make_side_door(bool left, ALLEGRO_COLOR color, const std::string &target, double depth) const {
+	Rectangle f = front_wall();
+	if(depth < 0 || depth > f.x1) depth = f.x1; // 預設：門佔滿整面側牆
+	double far_x = f.x1, near_x = f.x1 - depth;
+	double far_top, far_bottom, near_top, near_bottom;
+	side_wall_span(far_x, far_top, far_bottom);
+	side_wall_span(near_x, near_top, near_bottom);
+	Hotspot h;
+	h.has_color = true;
+	h.color = color;
+	h.target = target;
+	h.shape = {
+		static_cast<float>(far_x), static_cast<float>(far_bottom - object_ratio * (far_bottom - far_top)),
+		static_cast<float>(near_x), static_cast<float>(near_bottom - object_ratio * (near_bottom - near_top)),
+		static_cast<float>(near_x), static_cast<float>(near_bottom),
+		static_cast<float>(far_x), static_cast<float>(far_bottom)
+	};
+	if(!left) for(int i = 0; i < 8; i += 2) h.shape[i] = scene_w - h.shape[i];
+	h.area = Rectangle(std::min(h.shape[0], h.shape[2]), std::min(h.shape[1], h.shape[3]),
+		std::max(h.shape[0], h.shape[2]), std::max(h.shape[5], h.shape[7]));
+	return h;
+}
+
+Rectangle
+ViewManager::front_wall() const {
+	// 正面牆：左右各內縮 8%，上緣在畫面 6% 高（上面是天花板），下緣在 88.5% 高（下面是地板）
+	DataCenter *DC = DataCenter::get_instance();
+	const int H = DC->window_height;
+	const double inset = scene_w * 0.08;
+	return Rectangle(inset, H * 0.0625, scene_w - inset, H * 0.885);
 }
 
 static void
@@ -164,16 +387,17 @@ ViewManager::draw() {
 	DataCenter *DC = DataCenter::get_instance();
 	ImageCenter *IC = ImageCenter::get_instance();
 	FontCenter *FC = FontCenter::get_instance();
-	const int W = DC->window_width, H = DC->window_height;
+	const int W = scene_w, H = DC->window_height; // W：場景的寬（不含右側欄）
 	View *v = get_view(current);
 	const Point &m = DC->mouse;
 
-	// 背景：有圖就縮放到整個視窗，沒圖就畫色塊和視角名稱
+	// 背景：有圖就縮放到整個場景，沒圖就畫色塊和視角名稱
 	if(!v->image_path.empty()) {
 		ALLEGRO_BITMAP *bmp = IC->get(v->image_path);
 		al_draw_scaled_bitmap(bmp, 0, 0, al_get_bitmap_width(bmp), al_get_bitmap_height(bmp), 0, 0, W, H, 0);
 	} else {
 		al_draw_filled_rectangle(0, 0, W, H, v->placeholder_color);
+		if(!v->is_closeup) draw_room_frame(*v, W, H);
 		al_draw_text(FC->caviar_dreams[FontSize::LARGE], al_map_rgb(200, 200, 200),
 			W / 2., 60, ALLEGRO_ALIGN_CENTRE, v->id.c_str());
 		if(!v->wall_text.empty())
@@ -182,32 +406,42 @@ ViewManager::draw() {
 	}
 
 	// 熱點：佔位模式（沒背景圖）一律畫出框框；有圖時只有滑鼠移上去或 F1 除錯模式才畫
+	// 滑鼠在工具區上時，不算指到後面的熱點
 	const Hotspot *hovered = nullptr;
-	for(auto it = v->hotspots.rbegin(); it != v->hotspots.rend(); ++it)
-		if(m.overlap(it->area)) { hovered = &*it; break; }
+	if(m.x < scene_w)
+		for(auto it = v->hotspots.rbegin(); it != v->hotspots.rend(); ++it)
+			if(it->enabled && m.overlap(it->area)) { hovered = &*it; break; }
 	for(const Hotspot &h : v->hotspots) {
+		if(!h.enabled) continue;
 		const Rectangle &a = h.area;
 		bool is_hover = (&h == hovered);
+		// 有顏色的熱點（例如門）：填色 + 外框。鏡子色的門用和鏡子一樣的外框，其他顏色用同色系深一點的外框
+		ALLEGRO_COLOR edge = al_map_rgb(150, 190, 190);
 		if(h.has_color) {
+			unsigned char r, g, b;
+			al_unmap_rgb(h.color, &r, &g, &b);
+			if(!(r == 0xEC && g == 0xFF && b == 0xFF)) edge = al_map_rgb(r * 7 / 10, g * 7 / 10, b * 7 / 10);
+		}
+		if(h.has_color && h.shape.size() == 8) {
+			draw_quad(h.shape, h.color, edge, 4);
+		} else if(h.has_color) {
 			al_draw_filled_rectangle(a.x1, a.y1, a.x2, a.y2, h.color);
+			al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, edge, 4);
 		} else if(v->image_path.empty()) {
 			al_draw_filled_rectangle(a.x1, a.y1, a.x2, a.y2, al_map_rgb(230, 230, 230));
 		}
 		if(v->image_path.empty() && !h.has_color && !h.label.empty())
 			al_draw_text(FC->caviar_dreams[FontSize::SMALL], al_map_rgb(60, 60, 60),
 				a.center_x(), a.center_y() - 6, ALLEGRO_ALIGN_CENTRE, h.label.c_str());
-		if(is_hover || debug_mode || (v->image_path.empty() && !h.has_color))
-			al_draw_rectangle(a.x1, a.y1, a.x2, a.y2,
-				is_hover ? al_map_rgb(230, 140, 0) : al_map_rgb(120, 120, 120), is_hover ? 3 : 1);
+		if(is_hover || debug_mode || (v->image_path.empty() && !h.has_color)) {
+			ALLEGRO_COLOR c = is_hover ? al_map_rgb(230, 140, 0) : al_map_rgb(120, 120, 120);
+			if(h.shape.size() == 8) al_draw_polygon(h.shape.data(), 4, ALLEGRO_LINE_JOIN_ROUND, c, is_hover ? 3 : 1, 1);
+			else al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, c, is_hover ? 3 : 1);
+		}
 	}
 
-	// 按鈕
-	if(!v->is_closeup) {
-		draw_arrow_button(btn_left, 0, in_circle(m, btn_left));
-		draw_arrow_button(btn_right, 1, in_circle(m, btn_right));
-	} else {
-		draw_arrow_button(btn_back, 2, m.overlap(btn_back));
-	}
+	// 返回按鈕（特寫視角才有；左右轉向按鈕在右側欄）
+	if(v->is_closeup) draw_arrow_button(btn_back, 2, m.overlap(btn_back));
 
 	// 左上角：視角名稱；下方：滑鼠指到的熱點名稱
 	al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(60, 60, 60), 12, 10, 0, v->title.c_str());
@@ -215,8 +449,62 @@ ViewManager::draw() {
 		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(230, 140, 0),
 			W / 2., v->is_closeup ? H - 100 : H - 50, ALLEGRO_ALIGN_CENTRE, hovered->label.c_str());
 
+	// 提示文字
+	if(message_timer > 0) {
+		ALLEGRO_FONT *font = FC->caviar_dreams[FontSize::MEDIUM];
+		int tw = al_get_text_width(font, message.c_str()), th = al_get_font_line_height(font);
+		float y = H - 160;
+		al_draw_filled_rounded_rectangle(W / 2. - tw / 2. - 16, y - 8, W / 2. + tw / 2. + 16, y + th + 8, 8, 8,
+			al_map_rgba(30, 30, 30, 210));
+		al_draw_text(font, al_map_rgb(255, 255, 255), W / 2., y, ALLEGRO_ALIGN_CENTRE, message.c_str());
+	}
+
+	draw_sidebar();
+
 	if(debug_mode) {
 		al_draw_textf(FC->courier_new[FontSize::MEDIUM], al_map_rgb(0, 140, 0), W - 12, 10, ALLEGRO_ALIGN_RIGHT,
 			"(%d, %d)", (int)m.x, (int)m.y);
 	}
+}
+
+/**
+ * @brief 右側欄：選單按鈕、遊戲時間（分:秒）、物品欄。
+ */
+void
+ViewManager::draw_sidebar() {
+	DataCenter *DC = DataCenter::get_instance();
+	FontCenter *FC = FontCenter::get_instance();
+	const int W = DC->window_width, H = DC->window_height;
+	const Point &m = DC->mouse;
+	const ALLEGRO_COLOR line = al_map_rgb(20, 20, 20);
+	const ALLEGRO_COLOR text = al_map_rgb(235, 235, 235);
+
+	al_draw_filled_rectangle(scene_w, 0, W, H, al_map_rgb(45, 45, 50));
+	al_draw_line(scene_w, 0, scene_w, H, line, 3);
+
+	// 選單按鈕
+	bool hover = m.overlap(btn_menu);
+	al_draw_filled_rounded_rectangle(btn_menu.x1, btn_menu.y1, btn_menu.x2, btn_menu.y2, 8, 8,
+		hover ? al_map_rgb(230, 140, 0) : al_map_rgb(0xBE, 0xBE, 0xBE));
+	al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(255, 255, 255),
+		btn_menu.center_x(), btn_menu.center_y() - al_get_font_line_height(FC->caviar_dreams[FontSize::MEDIUM]) / 2.,
+		ALLEGRO_ALIGN_CENTRE, "MENU");
+
+	// 遊戲時間
+	int sec = static_cast<int>(play_frames / DC->FPS);
+	al_draw_textf(FC->courier_new[FontSize::LARGE], text, (scene_w + W) / 2., 85, ALLEGRO_ALIGN_CENTRE,
+		"%02d:%02d", sec / 60, sec % 60);
+
+	// 物品欄標題（上下各一條線）
+	al_draw_line(scene_w, 140, W, 140, line, 3);
+	al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], text, scene_w + 14, 148, 0, "ITEMS:");
+	al_draw_line(scene_w, 182, W, 182, line, 3);
+
+	// 左右轉向（只有主要視角能轉）
+	if(!get_view(current)->is_closeup) {
+		draw_arrow_button(btn_left, 0, in_circle(m, btn_left));
+		draw_arrow_button(btn_right, 1, in_circle(m, btn_right));
+	}
+
+	inventory.draw(m);
 }
