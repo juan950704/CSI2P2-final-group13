@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 #include <algorithm>
+#include <cmath>
 
 namespace ViewSetting {
 	constexpr int arrow_size = 50;   // 返回按鈕的高
@@ -418,6 +419,43 @@ ViewManager::front_wall() const {
 	return Rectangle(inset, H * 0.0625, scene_w - inset, H * 0.885);
 }
 
+/**
+ * @brief 畫一個轉 45 度的立方體（例如第一關櫃子頂上的提示方塊），塞在 a 這個範圍裡。
+ * @details 頂面是菱形，下面是左右兩個側面；text 寫在其中一個側面上，跟著那一面斜。
+ */
+static void
+draw_rotated_cube(const Rectangle &a, ALLEGRO_COLOR color, ALLEGRO_COLOR edge, const std::string &text, bool text_on_right) {
+	const float x1 = a.x1, x2 = a.x2, y1 = a.y1, y2 = a.y2;
+	const float cx = (x1 + x2) / 2, t = (x2 - x1) * 0.25f; // t：菱形上下的高度的一半
+	const float s = (y2 - y1) - 2 * t;                       // 側面的高度
+	unsigned char r, g, b;
+	al_unmap_rgb(color, &r, &g, &b);
+	auto shade = [&](double k) {
+		auto c = [&](unsigned char x) { return static_cast<unsigned char>(std::min(255.0, x * k)); };
+		return al_map_rgb(c(r), c(g), c(b));
+	};
+	draw_quad({x1, y1 + t, cx, y1 + 2 * t, cx, y2, x1, y1 + t + s}, shade(0.9), edge, 2);    // 左側面
+	draw_quad({cx, y1 + 2 * t, x2, y1 + t, x2, y1 + t + s, cx, y2}, shade(0.75), edge, 2);   // 右側面
+	draw_quad({cx, y1, x2, y1 + t, cx, y1 + 2 * t, x1, y1 + t}, shade(1.15), edge, 2);       // 頂面
+	if(text.empty()) return;
+	// 字跟著側面斜：左側面往右下斜、右側面往右上斜
+	// 方塊小的時候用小字
+	ALLEGRO_FONT *font = FontCenter::get_instance()->caviar_dreams[(x2 - x1) < 40 ? FontSize::SMALL : FontSize::MEDIUM];
+	const float fx = text_on_right ? (cx + x2) / 2 : (x1 + cx) / 2;
+	const float fy = y1 + 1.5f * t + s / 2;
+	ALLEGRO_TRANSFORM T;
+	al_identity_transform(&T);
+	al_scale_transform(&T, 0.75f, 1);
+	al_vertical_shear_transform(&T, text_on_right ? -std::atan(0.5f) : std::atan(0.5f));
+	al_translate_transform(&T, fx, fy);
+	ALLEGRO_TRANSFORM old;
+	al_copy_transform(&old, al_get_current_transform());
+	al_compose_transform(&T, &old);
+	al_use_transform(&T);
+	al_draw_text(font, al_map_rgb(40, 20, 20), 0, -al_get_font_line_height(font) / 2.f, ALLEGRO_ALIGN_CENTRE, text.c_str());
+	al_use_transform(&old);
+}
+
 static void
 draw_arrow_button(const Rectangle &r, int dir, bool hover) {
 	// dir: 0 = 左, 1 = 右, 2 = 下
@@ -474,18 +512,53 @@ ViewManager::draw() {
 			al_unmap_rgb(h.color, &r, &g, &b);
 			if(!(r == 0xEC && g == 0xFF && b == 0xFF)) edge = al_map_rgb(r * 7 / 10, g * 7 / 10, b * 7 / 10);
 		}
-		if(h.has_color && h.shape.size() == 8) {
+		if(h.has_color && h.rotated) {
+			draw_rotated_cube(a, h.color, edge, h.text, h.text_on_right);
+		} else if(h.has_color && h.shape.size() == 8) {
 			draw_quad(h.shape, h.color, edge, 4);
 		} else if(h.has_color) {
+			if(h.depth > 0) {
+				// 立體箱子（照使用者草圖的角度）：後面那圈比正面往左右各寬 depth、往上高 1.4 倍 depth，
+				// 所以看得到頂面和左右兩側；先畫下、左、右、上四個面，最後畫正面蓋住多出來的部分
+				const double d = h.depth, dy = h.depth * 1.4;
+				const Point c[4] = {Point(a.x1, a.y1), Point(a.x2, a.y1), Point(a.x2, a.y2), Point(a.x1, a.y2)};
+				const Point b[4] = {Point(a.x1 - d, a.y1 - dy), Point(a.x2 + d, a.y1 - dy), Point(a.x2 + d, a.y2 - dy), Point(a.x1 - d, a.y2 - dy)};
+				unsigned char r, g, bl;
+				al_unmap_rgb(h.color, &r, &g, &bl);
+				const int order[4] = {2, 3, 1, 0};              // 面的編號：0 上、1 右、2 下、3 左
+				const double shade[4] = {1.12, 0.78, 0.7, 0.78}; // 頂面亮一點，側面暗一點
+				for(int k : order) {
+					const int n = (k + 1) % 4;
+					auto sc = [&](unsigned char x) { return static_cast<unsigned char>(std::min(255.0, x * shade[k])); };
+					draw_quad({static_cast<float>(c[k].x), static_cast<float>(c[k].y), static_cast<float>(c[n].x), static_cast<float>(c[n].y),
+						static_cast<float>(b[n].x), static_cast<float>(b[n].y), static_cast<float>(b[k].x), static_cast<float>(b[k].y)},
+						al_map_rgb(sc(r), sc(g), sc(bl)), edge, 2);
+				}
+			}
 			al_draw_filled_rectangle(a.x1, a.y1, a.x2, a.y2, h.color);
 			al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, edge, 4);
-		} else if(v->image_path.empty()) {
+			if(h.grid > 0) {
+				const double gx1 = a.x1 + h.grid_margin, gy1 = a.y1 + h.grid_margin;
+				const double gx2 = a.x2 - h.grid_margin, gy2 = a.y2 - h.grid_margin;
+				al_draw_rectangle(gx1, gy1, gx2, gy2, edge, 2);
+				for(int k = 1; k < h.grid; ++k) {
+					const double x = gx1 + (gx2 - gx1) * k / h.grid, y = gy1 + (gy2 - gy1) * k / h.grid;
+					al_draw_line(x, gy1, x, gy2, edge, 2);
+					al_draw_line(gx1, y, gx2, y, edge, 2);
+				}
+			}
+		} else if(v->image_path.empty() && h.text.empty()) {
 			al_draw_filled_rectangle(a.x1, a.y1, a.x2, a.y2, al_map_rgb(230, 230, 230));
+		}
+		if(v->image_path.empty() && !h.text.empty() && !h.rotated) {
+			ALLEGRO_FONT *f = FC->caviar_dreams[FontSize::LARGE];
+			al_draw_text(f, al_map_rgb(60, 60, 60), a.center_x(), a.center_y() - al_get_font_line_height(f) / 2.,
+				ALLEGRO_ALIGN_CENTRE, h.text.c_str());
 		}
 		if(v->image_path.empty() && !h.has_color && !h.label.empty())
 			al_draw_text(FC->caviar_dreams[FontSize::SMALL], al_map_rgb(60, 60, 60),
 				a.center_x(), a.center_y() - 6, ALLEGRO_ALIGN_CENTRE, h.label.c_str());
-		if(is_hover || debug_mode || (v->image_path.empty() && !h.has_color)) {
+		if(is_hover || debug_mode || (v->image_path.empty() && !h.has_color && h.text.empty())) {
 			ALLEGRO_COLOR c = is_hover ? al_map_rgb(230, 140, 0) : al_map_rgb(120, 120, 120);
 			if(h.shape.size() == 8) al_draw_polygon(h.shape.data(), 4, ALLEGRO_LINE_JOIN_ROUND, c, is_hover ? 3 : 1, 1);
 			else al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, c, is_hover ? 3 : 1);

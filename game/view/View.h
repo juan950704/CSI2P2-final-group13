@@ -18,6 +18,12 @@ struct Hotspot
 	std::string label;                // 滑鼠移上去時顯示的名稱，空字串就不顯示任何字
 	bool has_color = false;           // true：用 color 把整塊範圍塗滿（還沒有圖時用來畫門之類的東西）
 	ALLEGRO_COLOR color;
+	std::string text;                 // 沒有背景圖時，畫在熱點正中間的字（例如魔方陣的數字），空字串就不畫
+	int grid = 0;                     // > 0 且 has_color：在範圍內畫 grid x grid 的分隔線（例如九宮格櫃子的門縫），內縮 grid_margin
+	double grid_margin = 0;
+	double depth = 0;                 // > 0 且 has_color：畫成立體的箱子（照使用者草圖的角度：看得到頂面和左右兩側），area 是正面，depth 是側面的寬（像素）
+	bool rotated = false;             // true 且 has_color：畫成轉 45 度的立方體（看得到兩個側面和頂面），塞在 area 裡
+	bool text_on_right = false;       // rotated 時 text 寫在右邊那面（false 寫在左邊那面）
 	std::vector<float> shape;         // 有 4 個點（8 個數字）時，has_color 改畫成這個四邊形（例如側牆上的門）；點擊範圍還是 area
 	std::string target;               // 點擊後要切換到的 view id，空字串表示不切換
 	std::function<void()> on_click;   // 額外動作，可以不設定

@@ -98,22 +98,74 @@ build_room_views(ViewManager &VM) {
 	shelf_at("R2", "SE");
 
 	// 小正方形鏡子：掛在正面牆上，中心在正中間的垂直線和從上數第二條等高線（層架第二層木板）交叉的地方，邊長 72
-	auto square_mirror = [&VM, mirror_color](const std::string &view) {
+	// center_square()：算出這個位置（第一關魔方陣的中間格也用同一個位置和大小）
+	const double square_half = 36; // 邊長 72
+	auto center_square = [&VM, square_half]() {
 		Rectangle f = VM.front_wall();
 		const double wall_h = f.y2 - f.y1;
 		const double shelf_h = 2.0 / 3.0;                            // 層架高度（牆高的 2/3）
 		const double gap = (shelf_h - 0.03) / 4;                     // 兩層木板之間的高度（佔牆高）
 		const double h = 0.03 + gap * 3;                             // 從上數第二層木板的高度
 		const double cx = (f.x1 + f.x2) / 2, cy = f.y2 - h * wall_h;
-		const double half = 36;                                      // 邊長 72
+		return Rectangle(cx - square_half, cy - square_half, cx + square_half, cy + square_half);
+	};
+	auto square_mirror = [&VM, mirror_color, center_square](const std::string &view) {
 		Hotspot m = make_hotspot(0, 0, 0, 0, "", "");
-		m.area = Rectangle(cx - half, cy - half, cx + half, cy + half);
+		m.area = center_square();
 		m.has_color = true;
 		m.color = mirror_color;
 		VM.add_hotspot(view, m);
 	};
 	square_mirror("R1_S");
 	square_mirror("R2_N");
+
+	// 第一關：機關 1 的魔方陣，在第 1 面牆（R1_N）。一整個立體的薄櫃子（看得到頂面和兩側），正面用門縫分成 3x3 格；
+	// 中間那格（5）的位置和大小跟第 3、5 面牆的小正方形鏡子一樣
+	// 格子上的字還是 proposal 示意圖的暫定內容，等決定正確盤面再改
+	{
+		const char *cells[9] = {"4", "C", "2",
+		                        "1", "5", "A",
+		                        "8", "3", "B"};
+		const double step = square_half * 2;                         // 每格邊長 72，格子之間只有門縫
+		const double frame = 12;                                     // 櫃子外框的寬度
+		const Rectangle mid = center_square();
+		Hotspot cabinet = make_hotspot(0, 0, 0, 0, "", "");
+		cabinet.area = Rectangle(mid.x1 - step - frame, mid.y1 - step - frame, mid.x2 + step + frame, mid.y2 + step + frame);
+		cabinet.has_color = true;
+		cabinet.color = al_map_rgb(200, 200, 205);                   // 金屬灰
+		cabinet.grid = 3;
+		cabinet.grid_margin = frame;
+		cabinet.depth = 7;                                           // 薄櫃子：側面寬 7、頂面高約 10（照使用者草圖的角度）
+		cabinet.id = "magic_cabinet";
+		VM.add_hotspot("R1_N", cabinet);
+		// 櫃子頂上的兩個紅色小方塊，寫著 "+" 和 "="：給玩家的提示（每一排加起來相等）
+		// 轉 45 度斜放（不是正對玩家），字寫在朝櫃子中間的那一面
+		auto hint_cube = [&VM, &cabinet](double cx, const std::string &text, bool text_on_right, const std::string &id) {
+			const double w = 20, h = 21;                             // 方塊佔的範圍（小東西，擺在櫃子頂上）
+			const double base = cabinet.area.y1 - cabinet.depth * 0.7;  // 下面的角放在櫃子頂面的中間
+			Hotspot cube = make_hotspot(0, 0, 0, 0, "", "");
+			cube.area = Rectangle(cx - w / 2, base - h, cx + w / 2, base);
+			cube.has_color = true;
+			cube.color = al_map_rgb(220, 70, 60);                    // 紅色
+			cube.rotated = true;
+			cube.text = text;
+			cube.text_on_right = text_on_right;
+			cube.id = id;
+			VM.add_hotspot("R1_N", cube);
+		};
+		hint_cube(cabinet.area.x1 + 50, "+", true, "magic_hint_plus");
+		hint_cube(cabinet.area.x2 - 50, "=", false, "magic_hint_equal");
+		// 九格各自是一個熱點（不另外上色，只顯示字），之後做互動用
+		for(int r = 0; r < 3; ++r)
+			for(int c = 0; c < 3; ++c) {
+				Hotspot cell = make_hotspot(0, 0, 0, 0, "", "");
+				const double dx = (c - 1) * step, dy = (r - 1) * step;
+				cell.area = Rectangle(mid.x1 + dx, mid.y1 + dy, mid.x2 + dx, mid.y2 + dy);
+				cell.text = cells[r * 3 + c];
+				cell.id = "magic_" + std::to_string(r * 3 + c);
+				VM.add_hotspot("R1_N", cell);
+			}
+	}
 
 	// 遊戲開始時看的方向
 	VM.go_to("R1_N");
