@@ -4,6 +4,7 @@
 #include <string>
 #include "../shapes/Rectangle.h"
 #include "../shapes/Point.h"
+#include <allegro5/color.h>
 
 class ViewManager;
 
@@ -60,11 +61,35 @@ private:
 };
 
 /**
- * @brief 魔術方塊（含電池座）的特寫：不管從第 1 面還是第 2 面、點方塊還是電池座，都是這一張。
+ * @brief 魔方類特寫的共用基底：提供畫一顆大魔方（正面、右側面、頂面，可以有雷射口）的工具。
+ * @details 魔方的特寫都繼承這個類別，只要決定魔方和電池座擺哪裡、什麼顏色。
+ */
+class CubeCloseup : public Closeup
+{
+protected:
+	// 畫一顆魔方：f0 是正面左上角，S 是正面邊長，o 是從正面到背面的偏移（往右上，y 越負越俯視）
+	// front / side 是正面、右側面的顏色（頂面固定白色），hole_front / hole_side：那一面正中間有沒有雷射口
+	static void draw_cube(const Point &f0, double S, const Point &o, ALLEGRO_COLOR front, ALLEGRO_COLOR side,
+		bool hole_front, bool hole_side);
+};
+
+/**
+ * @brief 第一顆魔方（隔間一東北角，含電池座）的特寫：第 1、2 面不管點方塊還是電池座，都是這一張。
  * @details 角度照第 2 面看層架的樣子再加一點俯視：方塊正面是發射雷射的藍色面（中間有雷射口），
  * 右側紅色、頂面白色；電池座直立在方塊左後方，右邊被方塊擋住一點。
  */
-class RubikCloseup : public Closeup
+class RubikCloseup : public CubeCloseup
+{
+protected:
+	void draw_content() override;
+};
+
+/**
+ * @brief 第二顆魔方（隔間二東南角）和牆上兩格電池座的特寫：第 6、7 面不管點魔方還是電池座，都是這一張。
+ * @details 角度照第 7 面看層架的樣子再加一點俯視：正面紅色、右側綠色，兩面都有雷射口；
+ * 兩格電池座掛在左上方的牆上，有電線接到魔方。
+ */
+class Rubik2Closeup : public CubeCloseup
 {
 protected:
 	void draw_content() override;

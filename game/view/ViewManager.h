@@ -45,6 +45,8 @@ public:
 	// 層架上魔術方塊、電池座在畫面上的範圍（當熱點的範圍用），left：在左邊還是右邊的層架
 	Rectangle rubik_area(bool left) const;
 	Rectangle battery_holder_area(bool left) const;
+	// 第二顆魔方的牆上電池座在畫面上的範圍：on_front = true 是掛在正面牆右邊（朝東看），false 是在左側牆上（朝南看）
+	Rectangle wall_holder_area(bool on_front) const;
 	// 正面牆上的門的範圍：x 從 x1 到 x2，下緣貼地板，高度是牆高的 2/3（不碰天花板）
 	Rectangle front_door_area(double x1, double x2) const;
 	// 側牆上靠近轉角的門（正面牆的門在轉角時，從隔壁視角看會出現在側牆上）
@@ -82,6 +84,9 @@ private:
 	// 層架上一個小箱子的 8 個角（畫面座標），a/b/高度的意思見 ViewManager.cpp 的 ShelfBox
 	void shelf_box_corners(bool left, const ShelfBox &box, Point out[8]) const;
 	void draw_shelf_items(bool left);
+	// 牆上電池座的 4 個角（左上、右上、右下、左下，畫面座標）
+	void wall_holder_corners(bool on_front, Point out[4]) const;
+	void draw_wall_holder(bool on_front);
 	int scene_w = 0;
 	int play_frames = 0; // 遊戲時間（幀數）
 	std::set<std::string> item_closeups; // 哪些 view 是道具特寫

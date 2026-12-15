@@ -63,14 +63,84 @@ RubikCloseup::draw_content() {
 	draw_face(g0, g1, g2, g3, al_map_rgb(70, 70, 75), black, 0, line);                      // 正面
 	draw_battery_slot(g0.x, g0.y, g2.x, g2.y);
 
-	// 方塊正面四個角：左上、右上、右下、左下
-	const Point f0(x0, by - S), f1(x0 + S, by - S), f2(x0 + S, by), f3(x0, by);
-	const ALLEGRO_COLOR red = al_map_rgb(215, 40, 40), blue = al_map_rgb(40, 90, 210), white = al_map_rgb(245, 245, 245);
+	// 方塊：正面是發射雷射的藍色面（有雷射口），右側紅色
+	draw_cube(Point(x0, by - S), S, o, al_map_rgb(40, 90, 210), al_map_rgb(215, 40, 40), true, false);
+}
+
+void
+CubeCloseup::draw_cube(const Point &f0, double S, const Point &o, ALLEGRO_COLOR front, ALLEGRO_COLOR side,
+	bool hole_front, bool hole_side) {
+	const ALLEGRO_COLOR black = al_map_rgb(20, 20, 20), white = al_map_rgb(245, 245, 245);
+	const float line = 3;
+	auto add = [](const Point &a, const Point &b) { return Point(a.x + b.x, a.y + b.y); };
+	// 正面四個角：左上、右上、右下、左下
+	const Point f1(f0.x + S, f0.y), f2(f0.x + S, f0.y + S), f3(f0.x, f0.y + S);
 	draw_face(add(f0, o), add(f1, o), f1, f0, white, black, 3, line); // 頂面
-	draw_face(f1, add(f1, o), add(f2, o), f2, red, black, 3, line);   // 右側面
-	draw_face(f0, f1, f2, f3, blue, black, 3, line);                  // 正面：發射雷射的藍色面
-	// 雷射口：藍色面正中間的黑色小洞，外面一圈暗一點的邊
-	const double hx = (f0.x + f2.x) / 2, hy = (f0.y + f2.y) / 2, r = S * 0.06;
-	al_draw_filled_circle(hx, hy, r * 1.35, al_map_rgb(25, 50, 120));
-	al_draw_filled_circle(hx, hy, r, al_map_rgb(10, 10, 10));
+	draw_face(f1, add(f1, o), add(f2, o), f2, side, black, 3, line);  // 右側面
+	draw_face(f0, f1, f2, f3, front, black, 3, line);                 // 正面
+	// 雷射口：那一面正中間的黑色小洞，外面一圈暗一點的邊；側面是斜的，洞畫成扁的橢圓
+	const double r = S * 0.06;
+	auto rim = [](ALLEGRO_COLOR c) {
+		unsigned char cr, cg, cb;
+		al_unmap_rgb(c, &cr, &cg, &cb);
+		return al_map_rgb(cr * 6 / 10, cg * 6 / 10, cb * 6 / 10);
+	};
+	if(hole_front) {
+		const double hx = (f0.x + f2.x) / 2, hy = (f0.y + f2.y) / 2;
+		al_draw_filled_circle(hx, hy, r * 1.35, rim(front));
+		al_draw_filled_circle(hx, hy, r, al_map_rgb(10, 10, 10));
+	}
+	if(hole_side) {
+		const double hx = f1.x + o.x / 2, hy = (f1.y + f2.y) / 2 + o.y / 2;
+		const double squash = std::max(0.3, o.x / S * 1.6); // 側面在畫面上比較窄
+		al_draw_filled_ellipse(hx, hy, r * 1.35 * squash, r * 1.35, rim(side));
+		al_draw_filled_ellipse(hx, hy, r * squash, r, al_map_rgb(10, 10, 10));
+	}
+}
+
+void
+Rubik2Closeup::draw_content() {
+	const Rectangle &p = panel();
+	const double pw = p.x2 - p.x1, ph = p.y2 - p.y1;
+	const double pcx = (p.x1 + p.x2) / 2, pcy = (p.y1 + p.y2) / 2;
+	const ALLEGRO_COLOR black = al_map_rgb(20, 20, 20);
+	const float line = 3;
+
+	// 角度照第 7 面（朝南）看層架的樣子，再加一點俯視：
+	// 魔方正面紅色、右側綠色，兩面正中間都有雷射口；兩格電池座掛在左上方的牆上，電線接到魔方
+	const double S = std::min(ph * 0.42, pw * 0.32);
+	const Point o(S * 0.3, -S * 0.4);
+	const double hw = S * 0.62, hh = S * 0.85;          // 電池座板子的寬、高（兩格，比第一顆的寬）
+	const Point oh(S * 0.07, -S * 0.05);                // 板子的厚度（貼在牆上，很薄）
+	const double gap_x = S * 0.2;                       // 電池座右邊到魔方左邊的距離
+	const double lift = S * 0.95;                       // 電池座底部比魔方底部高多少（掛在魔方上方的牆上）
+	const double total_w = hw + gap_x + S + o.x;
+	const double total_h = lift + hh - oh.y;
+	const double gx1 = pcx - total_w / 2;               // 電池座左邊
+	const double x0 = gx1 + hw + gap_x;                 // 魔方正面左邊
+	const double by = pcy + total_h / 2;                // 魔方底部
+
+	auto add = [](const Point &a, const Point &b) { return Point(a.x + b.x, a.y + b.y); };
+
+	// 電池座（在後面的牆上，先畫）：深灰色板子，左右兩格凹槽
+	const double gby = by - lift;
+	const Point g0(gx1, gby - hh), g1(gx1 + hw, gby - hh), g2(gx1 + hw, gby), g3(gx1, gby);
+	draw_face(add(g0, oh), add(g1, oh), g1, g0, al_map_rgb(105, 105, 110), black, 0, line); // 頂面
+	draw_face(g1, add(g1, oh), add(g2, oh), g2, al_map_rgb(50, 50, 55), black, 0, line);    // 右側面
+	draw_face(g0, g1, g2, g3, al_map_rgb(70, 70, 75), black, 0, line);                      // 正面
+	draw_battery_slot(g0.x, g0.y, g0.x + hw / 2, g2.y);
+	draw_battery_slot(g0.x + hw / 2, g0.y, g2.x, g2.y);
+
+	// 魔方：正面紅色、右側綠色，兩面都有雷射口
+	const Point f0(x0, by - S);
+	draw_cube(f0, S, o, al_map_rgb(215, 40, 40), al_map_rgb(40, 170, 70), true, true);
+
+	// 電線：從電池座底部中間往下垂，接到魔方頂面靠左後的角
+	const Point start((g2.x + g3.x) / 2, gby), end = add(f0, Point(o.x * 0.35, o.y * 0.35));
+	const double sag = S * 0.35;
+	float pts[8] = {static_cast<float>(start.x), static_cast<float>(start.y),
+		static_cast<float>(start.x), static_cast<float>(start.y + sag),
+		static_cast<float>(end.x - S * 0.15), static_cast<float>(end.y + sag * 0.2),
+		static_cast<float>(end.x), static_cast<float>(end.y)};
+	al_draw_spline(pts, black, 4);
 }

@@ -361,6 +361,57 @@ bounds_of(const Point p[8]) {
 	return Rectangle(x1, y1, x2, y2);
 }
 
+/**
+ * @brief 牆上電池座（第二顆魔方用，兩格）的位置：沿著牆離角落 d1 ~ d2（用正面牆的 u 當單位），高度 h1 ~ h2。
+ * @details 掛在層架旁邊、比魔方頂面高一點。同一個位置在兩個視角裡：
+ * 朝東看是正面牆的右邊（u = 1 - d），朝南看是左側牆（t = d 換算成側牆深度，層架在兩邊的大小比例是 corner_d / corner_w）。
+ */
+static constexpr double wall_holder_d1 = 0.105, wall_holder_d2 = 0.15, wall_holder_h1 = 0.585, wall_holder_h2 = 0.665;
+
+void
+ViewManager::wall_holder_corners(bool on_front, Point out[4]) const {
+	const double h1 = wall_holder_h1, h2 = wall_holder_h2;
+	if(on_front) {
+		const double u1 = 1 - wall_holder_d2, u2 = 1 - wall_holder_d1; // 左邊離角落比較遠
+		out[0] = room_point(0, u1, h2); out[1] = room_point(0, u2, h2);
+		out[2] = room_point(0, u2, h1); out[3] = room_point(0, u1, h1);
+	} else {
+		const double k = corner_d / corner_w;
+		const double t_far = wall_holder_d2 * k, t_near = wall_holder_d1 * k; // t 越大越靠近玩家（畫面左邊）
+		out[0] = room_point(t_far, 0, h2); out[1] = room_point(t_near, 0, h2);
+		out[2] = room_point(t_near, 0, h1); out[3] = room_point(t_far, 0, h1);
+	}
+}
+
+Rectangle
+ViewManager::wall_holder_area(bool on_front) const {
+	Point q[4];
+	wall_holder_corners(on_front, q);
+	double x1 = q[0].x, y1 = q[0].y, x2 = q[0].x, y2 = q[0].y;
+	for(const Point &pt : q) { x1 = std::min(x1, pt.x); x2 = std::max(x2, pt.x); y1 = std::min(y1, pt.y); y2 = std::max(y2, pt.y); }
+	return Rectangle(x1, y1, x2, y2);
+}
+
+/**
+ * @brief 畫牆上的兩格電池座：深灰色的板子貼在牆上，左右各一條放電池的凹槽（跟第一顆的電池座同樣式）。
+ */
+void
+ViewManager::draw_wall_holder(bool on_front) {
+	Point q[4];
+	wall_holder_corners(on_front, q);
+	const ALLEGRO_COLOR black = al_map_rgb(20, 20, 20);
+	draw_face(q[0], q[1], q[2], q[3], al_map_rgb(70, 70, 75), black, 0);
+	// 兩格凹槽：把正面左右平分，每一半用 draw_battery_slot 畫（側牆上是梯形，用中間的高度近似成長方形）
+	auto lerp = [](const Point &a, const Point &b, double k) { return Point(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k); };
+	for(int i = 0; i < 2; ++i) {
+		const double k1 = i * 0.5, k2 = k1 + 0.5;
+		Point top1 = lerp(q[0], q[1], k1), top2 = lerp(q[0], q[1], k2), bot1 = lerp(q[3], q[2], k1), bot2 = lerp(q[3], q[2], k2);
+		const double x1 = std::min(top1.x, top2.x), x2 = std::max(top1.x, top2.x);
+		const double y1 = (top1.y + top2.y) / 2, y2 = (bot1.y + bot2.y) / 2;
+		draw_battery_slot(x1, y1, x2, y2);
+	}
+}
+
 Rectangle
 ViewManager::rubik_area(bool left) const {
 	Point p[8];
@@ -424,7 +475,8 @@ draw_battery_slot(double fx1, double fy1, double fx2, double fy2) {
 void
 ViewManager::draw_shelf_items(bool left) {
 	const View *v = get_view(current);
-	if(!(left ? v->rubik_left : v->rubik_right)) return;
+	const int cube_id = left ? v->rubik_left : v->rubik_right; // 1 或 2，0 表示這邊沒有魔方
+	if(cube_id == 0) return;
 	const ALLEGRO_COLOR black = al_map_rgb(20, 20, 20);
 	Point p[8];
 	// 電池座：深灰色的小盒子，放一顆電池。第 1 面疊在方塊頂上（凹槽在頂面），第 2 面在方塊旁邊（凹槽在正面）
@@ -447,27 +499,60 @@ ViewManager::draw_shelf_items(bool left) {
 		}
 	};
 	// 第 2 面：電池座在方塊後面一點，先畫它再畫方塊；第 1 面：電池座疊在方塊上，方塊畫完再畫它
-	if(left) draw_holder();
-	// 魔術方塊：發射雷射的藍色面朝西（右邊層架時是內側面，左邊層架時是正面），另一個看得到的側面是紅色，頂面白色
+	// 第一顆：第 2 面的電池座在方塊後面一點，先畫它再畫方塊
+	if(cube_id == 1 && left) draw_holder();
+	// 魔方的顏色和雷射口（頂面都是白色）：
+	//   第一顆（隔間一東北角）：發射雷射的藍色面朝西（右邊層架時是內側面，左邊層架時是正面），另一面紅色
+	//   第二顆（隔間二東南角）：朝西（背對第 6 面）是綠色、朝北（背對第 7 面）是紅色，兩面正中間都有雷射口
+	//     朝東看（第 6 面，右邊層架）：正面綠、內側面紅；朝南看（第 7 面，左邊層架）：正面紅、內側面綠
 	shelf_box_corners(left, rubik_box, p);
-	const ALLEGRO_COLOR red = al_map_rgb(215, 40, 40), blue = al_map_rgb(40, 90, 210), white = al_map_rgb(245, 245, 245);
-	const ALLEGRO_COLOR front_color = left ? blue : red, inner_color = left ? red : blue;
+	const ALLEGRO_COLOR red = al_map_rgb(215, 40, 40), blue = al_map_rgb(40, 90, 210), green = al_map_rgb(40, 170, 70);
+	const ALLEGRO_COLOR white = al_map_rgb(245, 245, 245);
+	ALLEGRO_COLOR front_color, inner_color;
+	bool hole_front, hole_inner;
+	if(cube_id == 1) {
+		front_color = left ? blue : red; inner_color = left ? red : blue;
+		hole_front = left; hole_inner = !left;
+	} else {
+		front_color = left ? red : green; inner_color = left ? green : red;
+		hole_front = hole_inner = true;
+	}
 	draw_face(p[7], p[6], p[5], p[4], white, black, 3);       // 頂面
 	draw_face(p[7], p[6], p[2], p[3], front_color, black, 3); // 正面（朝玩家）
 	draw_face(p[4], p[7], p[3], p[0], inner_color, black, 3); // 內側面（朝房間中間）
-	// 藍色面正中間的小洞（發射雷射用）：取藍色那面四個角的中心，大小跟著那面在畫面上的寬高（側面看起來比較窄，洞也會變扁）
-	{
-		const Point *q[4] = {&p[7], &p[6], &p[2], &p[3]};          // 正面
-		if(!left) { q[0] = &p[4]; q[1] = &p[7]; q[2] = &p[3]; q[3] = &p[0]; } // 內側面
-		double cx = 0, cy = 0, x1 = q[0]->x, x2 = q[0]->x, y1 = q[0]->y, y2 = q[0]->y;
+	// 雷射口：取那一面四個角的中心，大小跟著那面在畫面上的寬高（側面看起來比較窄，洞也會變扁）
+	auto draw_hole = [](const Point &a, const Point &b, const Point &c, const Point &d) {
+		const Point *q[4] = {&a, &b, &c, &d};
+		double cx = 0, cy = 0, x1 = a.x, x2 = a.x, y1 = a.y, y2 = a.y;
 		for(const Point *pt : q) {
 			cx += pt->x / 4; cy += pt->y / 4;
 			x1 = std::min(x1, pt->x); x2 = std::max(x2, pt->x); y1 = std::min(y1, pt->y); y2 = std::max(y2, pt->y);
 		}
 		const double rx = std::max(1.5, (x2 - x1) * 0.11), ry = std::max(1.5, (y2 - y1) * 0.11);
 		al_draw_filled_ellipse(cx, cy, rx, ry, al_map_rgb(10, 10, 10));
+	};
+	if(hole_front) draw_hole(p[7], p[6], p[2], p[3]);
+	if(hole_inner) draw_hole(p[4], p[7], p[3], p[0]);
+	// 第一顆：第 1 面的電池座疊在方塊上，方塊畫完再畫它
+	if(cube_id == 1 && !left) draw_holder();
+	// 第二顆：從牆上的電池座拉一條電線到魔方頂面（離電池座最近的那個角）
+	if(cube_id == 2) {
+		const bool on_front = !left;                      // 右邊層架 = 朝東看，電池座在正面牆；左邊層架 = 朝南看，在左側牆
+		if(on_front ? v->wall_holder_front_right : v->wall_holder_side_left) {
+			Point q[4];
+			wall_holder_corners(on_front, q);
+			const Point start((q[2].x + q[3].x) / 2, (q[2].y + q[3].y) / 2); // 電池座底部中間
+			Point end = p[4];
+			for(int k = 5; k < 8; ++k)
+				if(Point::dist2(p[k], start) < Point::dist2(end, start)) end = p[k];
+			const double sag = std::abs(end.x - start.x) * 0.25 + 8; // 電線往下垂一點
+			float pts[8] = {static_cast<float>(start.x), static_cast<float>(start.y),
+				static_cast<float>(start.x), static_cast<float>(start.y + sag),
+				static_cast<float>(end.x), static_cast<float>(end.y + sag * 0.3),
+				static_cast<float>(end.x), static_cast<float>(end.y)};
+			al_draw_spline(pts, black, 2);
+		}
 	}
-	if(!left) draw_holder();
 }
 
 void
@@ -542,6 +627,9 @@ ViewManager::draw_room_frame(const View &v, int W, int H) {
 		// 前面兩根柱子
 		post(sd, u_in, 7); post(sd, u_out, 7);
 	};
+	// 牆上的電池座（第二顆魔方用）：掛在牆上，在層架後面，所以先畫
+	if(v.wall_holder_front_right) draw_wall_holder(true);
+	if(v.wall_holder_side_left) draw_wall_holder(false);
 	if(v.shelf_left) draw_shelf(true);
 	if(v.shelf_right) draw_shelf(false);
 

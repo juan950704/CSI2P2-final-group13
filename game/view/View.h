@@ -61,8 +61,12 @@ struct View
 	bool shelf_right = false;         // 主要視角：右邊角落有層架
 	// 層架第二層（從上數）放著魔術方塊和電池座（機關）。同一個角落會出現在兩個視角，兩邊都要設。
 	// 魔術方塊發射雷射的藍色面朝西：在右邊層架（朝北看東北角）時是朝房間中間的那面，在左邊層架（朝東看東北角）時是朝玩家的正面
-	bool rubik_left = false;
-	bool rubik_right = false;
+	// 0 = 沒有，1 = 第一顆（隔間一東北角：藍色發射面＋層架上的電池座），2 = 第二顆（隔間二東南角：綠、紅兩面都有雷射口）
+	int rubik_left = 0;
+	int rubik_right = 0;
+	// 第二顆魔方的電池座（兩格）掛在隔間二的東牆上、靠東南角：朝東看在正面牆右邊，朝南看在左側牆上
+	bool wall_holder_front_right = false;
+	bool wall_holder_side_left = false;
 	std::vector<Hotspot> hotspots;
 };
 

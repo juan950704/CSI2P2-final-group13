@@ -100,8 +100,8 @@ build_room_views(ViewManager &VM) {
 
 	// 機關：第 1、2 面牆之間（隔間一東北角）層架的第二層，放著魔術方塊和旁邊的電池座（放一顆電池）
 	// 東北角 = 朝北(R1_N)的右邊層架 = 朝東(R1_E)的左邊層架，兩個視角都要放熱點
-	VM.get_view("R1_N")->rubik_right = true;
-	VM.get_view("R1_E")->rubik_left = true;
+	VM.get_view("R1_N")->rubik_right = 1;
+	VM.get_view("R1_E")->rubik_left = 1;
 	for(int k = 0; k < 2; ++k) {
 		const bool left = (k == 1);
 		const std::string view = left ? "R1_E" : "R1_N";
@@ -192,11 +192,37 @@ build_room_views(ViewManager &VM) {
 			}
 	}
 
+	// 機關：第 6、7 面牆之間（隔間二東南角）層架的第四格（從下數，跟第一顆同一層），放第二顆魔方，
+	// 雷射口和第一顆一樣高（對準紅色輔助線）。東南角 = 朝東(R2_E)的右邊層架 = 朝南(R2_S)的左邊層架
+	// 它的電池座（兩格）掛在第 6 面（東牆）上、層架旁邊，有電線接到魔方
+	VM.get_view("R2_E")->rubik_right = 2;
+	VM.get_view("R2_S")->rubik_left = 2;
+	VM.get_view("R2_E")->wall_holder_front_right = true;
+	VM.get_view("R2_S")->wall_holder_side_left = true;
+	for(int k = 0; k < 2; ++k) {
+		const bool left = (k == 1);
+		const std::string view = left ? "R2_S" : "R2_E";
+		Hotspot cube2 = make_hotspot(0, 0, 0, 0, "", "");
+		cube2.area = VM.rubik_area(left);
+		cube2.invisible = true;
+		cube2.id = "rubik_cube2";
+		cube2.zoom = "rubik2";
+		VM.add_hotspot(view, cube2);
+		Hotspot holder2 = make_hotspot(0, 0, 0, 0, "", "");
+		holder2.area = VM.wall_holder_area(!left);
+		holder2.invisible = true;
+		holder2.id = "battery_holder2";
+		holder2.zoom = "rubik2";
+		VM.add_hotspot(view, holder2);
+	}
+
 	// 跳出式特寫（見 Closeup.h）：熱點的 zoom 設成這裡的名字，點了就會打開
 	//   magic：數字板，把 R1_N 裡 zoom == "magic" 的熱點（櫃子、九格、提示方塊）原樣放大
 	//   rubik：魔術方塊和電池座，第 1、2 面不管點哪一個都打開這一張
+	//   rubik2：第二顆魔方和牆上電池座，第 6、7 面不管點哪一個都打開這一張
 	VM.add_popup("magic", std::make_unique<HotspotGroupCloseup>(VM, "R1_N", "magic"));
 	VM.add_popup("rubik", std::make_unique<RubikCloseup>());
+	VM.add_popup("rubik2", std::make_unique<Rubik2Closeup>());
 
 	// 遊戲開始時看的方向
 	VM.go_to("R1_N");
