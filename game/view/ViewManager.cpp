@@ -31,7 +31,7 @@ ViewManager::~ViewManager() {
 void
 ViewManager::init() {
 	if(!big_font) {
-		big_font = al_load_ttf_font("./assets/font/Caviar_Dreams_Bold.ttf", 200, 0);
+		big_font = al_load_ttf_font("./assets/font/Caviar_Dreams_Bold.ttf", 90, 0);
 		GAME_ASSERT(big_font != nullptr, "cannot load big font for ViewManager.");
 	}
 	DataCenter *DC = DataCenter::get_instance();
@@ -289,26 +289,76 @@ ViewManager::draw_room_frame(const View &v, int W, int H) {
 	al_draw_line(f.x1, f.y2, 0, H, line, 4);
 	al_draw_line(f.x2, f.y2, W, H, line, 4);
 
-	// 鏡子：斜放在角落，從側牆跨到正面牆的邊上；高度是牆高的 2/3，下緣貼地板
+	// 房間裡的一個點：t = 深度（0 在正面牆、1 在畫面邊緣），u = 左右（0 左牆、1 右牆），h = 高度（0 地板、1 天花板）
+	auto room_pt = [&](double t, double u, double h, std::vector<float> &out) {
+		const double left = f.x1 * (1 - t), right = f.x2 + (W - f.x2) * t;
+		const double top = f.y1 * (1 - t), bottom = f.y2 + (H - f.y2) * t;
+		out.push_back(static_cast<float>(left + (right - left) * u));
+		out.push_back(static_cast<float>(bottom - (bottom - top) * h));
+	};
+	// 角落鏡子和層架的大小：寬 sw（沿正面牆）、深 sd（沿側牆往玩家這邊），畫面上看起來底面是正方形
+	const double corner_w = 0.09, corner_d = 0.5;
+	// 鏡子：45 度斜放在角落，從正面牆上（離角落 corner_w）斜到側牆上（離角落 corner_d），大小和層架差不多；高度是牆高的 2/3，下緣貼地板
 	auto draw_mirror = [&](bool left) {
-		// 鏡子左右兩邊都是直的：外側那邊離畫面邊緣留一點，露出一截側牆
-		const double in = f.x1 + 65;    // 鏡子靠正面牆那一邊的 x（左邊的情況），在正面牆上
-		const double out = f.x1 * 0.4;  // 鏡子靠側牆那一邊的 x，在側牆上
-		const double in_top = f.y2 - object_ratio * (f.y2 - f.y1);
-		double out_wall_top, out_bottom;
-		side_wall_span(out, out_wall_top, out_bottom);
-		const double out_top = out_bottom - object_ratio * (out_bottom - out_wall_top);
-		std::vector<float> pts = {
-			static_cast<float>(out), static_cast<float>(out_top),
-			static_cast<float>(in), static_cast<float>(in_top),
-			static_cast<float>(in), static_cast<float>(f.y2),      // 貼齊正面牆和地板的交界線
-			static_cast<float>(out), static_cast<float>(out_bottom) // 貼著地板斜線
-		};
-		if(!left) for(int i = 0; i < 8; i += 2) pts[i] = W - pts[i];
+		const double u_wall = left ? corner_w : 1 - corner_w; // 在正面牆上那一邊
+		const double u_side = left ? 0 : 1;                   // 在側牆上那一邊
+		std::vector<float> pts;
+		room_pt(0, u_wall, object_ratio, pts);
+		room_pt(corner_d, u_side, object_ratio, pts);
+		room_pt(corner_d, u_side, 0, pts);
+		room_pt(0, u_wall, 0, pts);
 		draw_quad(pts, al_map_rgb(0xEC, 0xFF, 0xFF) /* #ECFFFF */, al_map_rgb(150, 190, 190), 4);
 	};
 	if(v.mirror_left) draw_mirror(true);
 	if(v.mirror_right) draw_mirror(false);
+
+	// 層架：靠在角落的鐵架（四根黑色柱子 + 5 層木板，中間是空的，看得到後面的牆）
+	auto draw_shelf = [&](bool left) {
+		const double sw = corner_w, sd = corner_d, sh = object_ratio; // 正面寬、深、高（和角落鏡子一樣大）
+		const ALLEGRO_COLOR board = al_map_rgb(0xE6, 0xC8, 0x96);  // 木板顏色
+		const ALLEGRO_COLOR metal = al_map_rgb(25, 25, 25);        // 鐵架黑色
+		const double u_in = left ? sw : 1 - sw;  // 靠房間中間那一側
+		const double u_out = left ? 0 : 1;       // 貼著側牆那一側
+		auto pt = [&](double t, double u, double h) { std::vector<float> p; room_pt(t, u, h, p); return p; };
+		auto post = [&](double t, double u, float thick) {
+			std::vector<float> a = pt(t, u, 0), b = pt(t, u, sh);
+			al_draw_line(a[0], a[1], b[0], b[1], metal, thick);
+		};
+		// 後面兩根柱子（貼著正面牆）
+		post(0, u_in, 5); post(0, u_out, 5);
+		// 5 層木板：從上往下畫，每層是一塊水平的四邊形，前緣和內側邊是黑色橫桿
+		const int board_count = 5;
+		for(int i = board_count - 1; i >= 0; --i) {
+			const double h = 0.03 + (sh - 0.03) * i / (board_count - 1);
+			std::vector<float> back_in = pt(0, u_in, h), back_out = pt(0, u_out, h);
+			std::vector<float> front_in = pt(sd, u_in, h), front_out = pt(sd, u_out, h);
+			draw_quad({ back_in[0], back_in[1], back_out[0], back_out[1], front_out[0], front_out[1], front_in[0], front_in[1] },
+				board, metal, 0);
+			al_draw_line(front_in[0], front_in[1], front_out[0], front_out[1], metal, 6);  // 前面的橫桿
+			al_draw_line(back_in[0], back_in[1], front_in[0], front_in[1], metal, 4);     // 內側的橫桿
+		}
+		// 前面兩根柱子
+		post(sd, u_in, 7); post(sd, u_out, 7);
+	};
+	if(v.shelf_left) draw_shelf(true);
+	if(v.shelf_right) draw_shelf(false);
+
+	// 【開發用，之後要刪掉】灰色參考線：層架 5 層木板高度的等高線（正面牆和兩側牆）＋正面牆正中間的垂直線，方便對齊其他物件
+	{
+		const ALLEGRO_COLOR guide = al_map_rgb(150, 150, 150);
+		const double sh = object_ratio;
+		for(int i = 0; i < 5; ++i) {
+			const double h = 0.03 + (sh - 0.03) * i / 4; // 和 draw_shelf 的木板高度一樣
+			std::vector<float> p;
+			room_pt(1, 0, h, p); room_pt(0, 0, h, p); room_pt(0, 1, h, p); room_pt(1, 1, h, p);
+			al_draw_line(p[0], p[1], p[2], p[3], guide, 2);  // 左側牆
+			al_draw_line(p[2], p[3], p[4], p[5], guide, 2);  // 正面牆
+			al_draw_line(p[4], p[5], p[6], p[7], guide, 2);  // 右側牆
+		}
+		// 正面牆正中間的垂直線
+		const float cx = static_cast<float>((f.x1 + f.x2) / 2);
+		al_draw_line(cx, static_cast<float>(f.y1), cx, static_cast<float>(f.y2), guide, 2);
+	}
 }
 
 /**
@@ -398,11 +448,13 @@ ViewManager::draw() {
 	} else {
 		al_draw_filled_rectangle(0, 0, W, H, v->placeholder_color);
 		if(!v->is_closeup) draw_room_frame(*v, W, H);
-		al_draw_text(FC->caviar_dreams[FontSize::LARGE], al_map_rgb(200, 200, 200),
-			W / 2., 60, ALLEGRO_ALIGN_CENTRE, v->id.c_str());
-		if(!v->wall_text.empty())
+		// 辨識用的牆編號：放在正面牆中間、最高那條等高線（層架頂層）的上面
+		if(!v->wall_text.empty() && !v->is_closeup) {
+			Rectangle f = front_wall();
+			const double top_line = f.y2 - object_ratio * (f.y2 - f.y1);
 			al_draw_text(big_font, al_map_rgb(60, 60, 60),
-				W / 2., H / 2. - al_get_font_line_height(big_font) / 2., ALLEGRO_ALIGN_CENTRE, v->wall_text.c_str());
+				W / 2., top_line - al_get_font_line_height(big_font) - 4, ALLEGRO_ALIGN_CENTRE, v->wall_text.c_str());
+		}
 	}
 
 	// 熱點：佔位模式（沒背景圖）一律畫出框框；有圖時只有滑鼠移上去或 F1 除錯模式才畫

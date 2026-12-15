@@ -45,6 +45,8 @@ struct View
 	std::string parent;               // 特寫視角：返回按鈕要回到的 view id
 	bool mirror_left = false;         // 主要視角：左邊角落有斜放的鏡子（沒背景圖時畫 #ECFFFF 鏡面）
 	bool mirror_right = false;        // 主要視角：右邊角落有斜放的鏡子
+	bool shelf_left = false;          // 主要視角：左邊角落有層架（沒背景圖時畫木頭色的層架）
+	bool shelf_right = false;         // 主要視角：右邊角落有層架
 	std::vector<Hotspot> hotspots;
 };
 

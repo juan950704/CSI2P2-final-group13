@@ -87,6 +87,34 @@ build_room_views(ViewManager &VM) {
 	mirror_at("R2", "NW");
 	mirror_at("R2", "SW");
 
+	// 層架：放在角落，對應的兩個視角都看得到（R1_N 右邊 = 東北角、R2_E 右邊 = 東南角）
+	auto shelf_at = [&VM](const std::string &room, const std::string &corner) {
+		if(corner == "NW") { VM.get_view(room + "_N")->shelf_left = true;  VM.get_view(room + "_W")->shelf_right = true; }
+		if(corner == "NE") { VM.get_view(room + "_E")->shelf_left = true;  VM.get_view(room + "_N")->shelf_right = true; }
+		if(corner == "SE") { VM.get_view(room + "_S")->shelf_left = true;  VM.get_view(room + "_E")->shelf_right = true; }
+		if(corner == "SW") { VM.get_view(room + "_W")->shelf_left = true;  VM.get_view(room + "_S")->shelf_right = true; }
+	};
+	shelf_at("R1", "NE");
+	shelf_at("R2", "SE");
+
+	// 小正方形鏡子：掛在正面牆上，中心在正中間的垂直線和從上數第二條等高線（層架第二層木板）交叉的地方，邊長 72
+	auto square_mirror = [&VM, mirror_color](const std::string &view) {
+		Rectangle f = VM.front_wall();
+		const double wall_h = f.y2 - f.y1;
+		const double shelf_h = 2.0 / 3.0;                            // 層架高度（牆高的 2/3）
+		const double gap = (shelf_h - 0.03) / 4;                     // 兩層木板之間的高度（佔牆高）
+		const double h = 0.03 + gap * 3;                             // 從上數第二層木板的高度
+		const double cx = (f.x1 + f.x2) / 2, cy = f.y2 - h * wall_h;
+		const double half = 36;                                      // 邊長 72
+		Hotspot m = make_hotspot(0, 0, 0, 0, "", "");
+		m.area = Rectangle(cx - half, cy - half, cx + half, cy + half);
+		m.has_color = true;
+		m.color = mirror_color;
+		VM.add_hotspot(view, m);
+	};
+	square_mirror("R1_S");
+	square_mirror("R2_N");
+
 	// 遊戲開始時看的方向
 	VM.go_to("R1_N");
 }
