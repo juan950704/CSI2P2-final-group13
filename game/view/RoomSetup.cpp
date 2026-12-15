@@ -1,4 +1,5 @@
 #include "ViewManager.h"
+#include <memory>
 #include <allegro5/allegro.h>
 
 /**
@@ -97,6 +98,27 @@ build_room_views(ViewManager &VM) {
 	shelf_at("R1", "NE");
 	shelf_at("R2", "SE");
 
+	// 機關：第 1、2 面牆之間（隔間一東北角）層架的第二層，放著魔術方塊和旁邊的電池座（放一顆電池）
+	// 東北角 = 朝北(R1_N)的右邊層架 = 朝東(R1_E)的左邊層架，兩個視角都要放熱點
+	VM.get_view("R1_N")->rubik_right = true;
+	VM.get_view("R1_E")->rubik_left = true;
+	for(int k = 0; k < 2; ++k) {
+		const bool left = (k == 1);
+		const std::string view = left ? "R1_E" : "R1_N";
+		Hotspot cube = make_hotspot(0, 0, 0, 0, "", "");
+		cube.area = VM.rubik_area(left);
+		cube.invisible = true; // 外觀由層架畫好了
+		cube.id = "rubik_cube";
+		cube.zoom = "rubik";
+		VM.add_hotspot(view, cube);
+		Hotspot holder = make_hotspot(0, 0, 0, 0, "", "");
+		holder.area = VM.battery_holder_area(left);
+		holder.invisible = true;
+		holder.id = "battery_holder";
+		holder.zoom = "rubik";
+		VM.add_hotspot(view, holder);
+	}
+
 	// 小正方形鏡子：掛在正面牆上，中心在正中間的垂直線和從上數第二條等高線（層架第二層木板）交叉的地方，邊長 72
 	// center_square()：算出這個位置（第一關魔方陣的中間格也用同一個位置和大小）
 	const double square_half = 36; // 邊長 72
@@ -137,6 +159,7 @@ build_room_views(ViewManager &VM) {
 		cabinet.grid_margin = frame;
 		cabinet.depth = 7;                                           // 薄櫃子：側面寬 7、頂面高約 10（照使用者草圖的角度）
 		cabinet.id = "magic_cabinet";
+		cabinet.zoom = "magic";                                     // 點櫃子（或上面的格子、方塊）打開特寫，再點一下關掉
 		VM.add_hotspot("R1_N", cabinet);
 		// 櫃子頂上的兩個紅色小方塊，寫著 "+" 和 "="：給玩家的提示（每一排加起來相等）
 		// 轉 45 度斜放（不是正對玩家），字寫在朝櫃子中間的那一面
@@ -151,6 +174,7 @@ build_room_views(ViewManager &VM) {
 			cube.text = text;
 			cube.text_on_right = text_on_right;
 			cube.id = id;
+			cube.zoom = "magic";
 			VM.add_hotspot("R1_N", cube);
 		};
 		hint_cube(cabinet.area.x1 + 50, "+", true, "magic_hint_plus");
@@ -163,9 +187,16 @@ build_room_views(ViewManager &VM) {
 				cell.area = Rectangle(mid.x1 + dx, mid.y1 + dy, mid.x2 + dx, mid.y2 + dy);
 				cell.text = cells[r * 3 + c];
 				cell.id = "magic_" + std::to_string(r * 3 + c);
+				cell.zoom = "magic";
 				VM.add_hotspot("R1_N", cell);
 			}
 	}
+
+	// 跳出式特寫（見 Closeup.h）：熱點的 zoom 設成這裡的名字，點了就會打開
+	//   magic：數字板，把 R1_N 裡 zoom == "magic" 的熱點（櫃子、九格、提示方塊）原樣放大
+	//   rubik：魔術方塊和電池座，第 1、2 面不管點哪一個都打開這一張
+	VM.add_popup("magic", std::make_unique<HotspotGroupCloseup>(VM, "R1_N", "magic"));
+	VM.add_popup("rubik", std::make_unique<RubikCloseup>());
 
 	// 遊戲開始時看的方向
 	VM.go_to("R1_N");

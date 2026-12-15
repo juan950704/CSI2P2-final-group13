@@ -28,6 +28,12 @@ struct Hotspot
 	std::string target;               // 點擊後要切換到的 view id，空字串表示不切換
 	std::function<void()> on_click;   // 額外動作，可以不設定
 	std::string id;                   // 熱點名稱，用 ViewManager::set_hotspot_enabled() 開關時要用，可以不設定
+	// 跳出式特寫的名稱（見 Closeup.h）：不是空字串時，點這個熱點會打開用 ViewManager::add_popup() 登記的這個特寫，
+	// 再點一下就關掉。好幾個熱點可以打開同一個特寫（例如第 1、2 面的魔術方塊和電池座都是 "rubik"）。
+	// HotspotGroupCloseup 也用這個名稱當群組：同一個視角裡 zoom 一樣的熱點會一起被放大（例如數字板的 "magic"）。
+	// 設了之後 on_click 和 target 不會觸發
+	std::string zoom;
+	bool invisible = false;           // true：熱點本身不畫任何東西（外觀已經由房間畫好，例如層架上的魔術方塊），只有滑鼠移上去或除錯模式才畫框
 	bool enabled = true;              // false：不畫也不能點（例如道具撿走之後）
 	// 手上拿著道具點這個熱點時呼叫，參數是道具 id；回傳 true 表示有用（道具會放下），false 會顯示 "Nothing happens."
 	// 沒設定的話，拿著道具點擊就跟平常一樣
@@ -53,6 +59,10 @@ struct View
 	bool mirror_right = false;        // 主要視角：右邊角落有斜放的鏡子
 	bool shelf_left = false;          // 主要視角：左邊角落有層架（沒背景圖時畫木頭色的層架）
 	bool shelf_right = false;         // 主要視角：右邊角落有層架
+	// 層架第二層（從上數）放著魔術方塊和電池座（機關）。同一個角落會出現在兩個視角，兩邊都要設。
+	// 魔術方塊發射雷射的藍色面朝西：在右邊層架（朝北看東北角）時是朝房間中間的那面，在左邊層架（朝東看東北角）時是朝玩家的正面
+	bool rubik_left = false;
+	bool rubik_right = false;
 	std::vector<Hotspot> hotspots;
 };
 

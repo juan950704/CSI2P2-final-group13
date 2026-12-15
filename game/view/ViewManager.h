@@ -5,10 +5,13 @@
 #include <set>
 #include <vector>
 #include <string>
+#include <memory>
 #include "View.h"
 #include "Inventory.h"
+#include "Closeup.h"
 
 struct ALLEGRO_FONT;
+struct ShelfBox; // 層架上的小箱子，定義在 ViewManager.cpp
 
 /**
  * @brief 管理所有視角：目前在看哪個視角、處理點擊、畫出畫面。
@@ -39,6 +42,9 @@ public:
 	const Rectangle &menu_button() const { return btn_menu; }
 	// 主要視角正面那面牆在畫面上的範圍（微 3D 構圖），放牆上的東西時可以參考
 	Rectangle front_wall() const;
+	// 層架上魔術方塊、電池座在畫面上的範圍（當熱點的範圍用），left：在左邊還是右邊的層架
+	Rectangle rubik_area(bool left) const;
+	Rectangle battery_holder_area(bool left) const;
 	// 正面牆上的門的範圍：x 從 x1 到 x2，下緣貼地板，高度是牆高的 2/3（不碰天花板）
 	Rectangle front_door_area(double x1, double x2) const;
 	// 側牆上靠近轉角的門（正面牆的門在轉角時，從隔壁視角看會出現在側牆上）
@@ -55,13 +61,27 @@ public:
 	void add_item_closeup(const std::string &item_id, ALLEGRO_COLOR color);
 	// 畫面下方顯示一行提示文字，幾秒後消失
 	void show_message(const std::string &text);
+	// 跳出式特寫（見 Closeup.h）：登記一個特寫，熱點的 zoom 設成這個 id 就能打開它
+	void add_popup(const std::string &id, std::unique_ptr<Closeup> popup);
+	void open_popup(const std::string &id);
+	void close_popup() { popup = nullptr; }
+	// 把 view_id 視角裡 zoom == group 的熱點放大畫進 panel 框裡（HotspotGroupCloseup 用）
+	void draw_hotspot_group(const std::string &view_id, const std::string &group, const Rectangle &panel);
 
 	Inventory inventory; // 工具區（道具籃）
 private:
 	void open_item_closeup(const std::string &item_id);
+	void draw_hotspot(const View &v, const Hotspot &h, bool is_hover, bool skip_text = false); // skip_text：不畫格子上的字（放大特寫自己畫）
+	std::map<std::string, std::unique_ptr<Closeup>> popups; // 所有登記的跳出式特寫
+	Closeup *popup = nullptr; // 目前打開的特寫，nullptr 表示沒有打開
 	void draw_sidebar();
 	void draw_room_frame(const View &v, int W, int H);
 	void side_wall_span(double x, double &top, double &bottom) const;
+	// 房間裡的一個點投影到畫面：t = 深度（0 在正面牆、1 在畫面邊緣），u = 左右（0 左牆、1 右牆），h = 高度（0 地板、1 天花板）
+	Point room_point(double t, double u, double h) const;
+	// 層架上一個小箱子的 8 個角（畫面座標），a/b/高度的意思見 ViewManager.cpp 的 ShelfBox
+	void shelf_box_corners(bool left, const ShelfBox &box, Point out[8]) const;
+	void draw_shelf_items(bool left);
 	int scene_w = 0;
 	int play_frames = 0; // 遊戲時間（幀數）
 	std::set<std::string> item_closeups; // 哪些 view 是道具特寫
@@ -71,12 +91,18 @@ private:
 	std::string current;
 	bool debug_mode = false;
 	ALLEGRO_FONT *big_font = nullptr; // 畫牆上大字用
+	ALLEGRO_FONT *zoom_font = nullptr; // 放大特寫裡格子上的字
+	int zoom_font_size = 0;
 	// 固定在畫面上的按鈕位置
 	Rectangle btn_left, btn_right, btn_back, btn_menu;
 };
 
 // 畫四邊形（p 是 4 個點的 x, y），thickness 0 表示不畫外框
 void draw_quad(const std::vector<float> &p, ALLEGRO_COLOR fill, ALLEGRO_COLOR outline, float thickness);
+// 畫一個面（四邊形 p0-p1-p2-p3），grid > 0 時畫 grid x grid 的分隔線（魔術方塊的小格子），thickness 是線的粗細
+void draw_face(const Point &p0, const Point &p1, const Point &p2, const Point &p3, ALLEGRO_COLOR fill, ALLEGRO_COLOR edge, int grid, float thickness = 2);
+// 單顆電池座正面的凹槽、上端彈簧、下端接點，畫在 (x1, y1) ~ (x2, y2) 這個正面裡（房間和特寫共用）
+void draw_battery_slot(double x1, double y1, double x2, double y2);
 
 // 在 RoomSetup.cpp 裡定義所有房間的視角
 void build_room_views(ViewManager &VM);

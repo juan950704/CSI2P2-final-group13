@@ -27,6 +27,8 @@ in_circle(const Point &m, const Rectangle &r) {
 
 ViewManager::~ViewManager() {
 	if(big_font) al_destroy_font(big_font);
+	if(zoom_font) al_destroy_font(zoom_font);
+	popup = nullptr;
 }
 
 void
@@ -55,6 +57,8 @@ ViewManager::init() {
 	play_frames = 0;
 
 	views.clear();
+	popup = nullptr;
+	popups.clear();
 	build_room_views(*this);
 	GAME_ASSERT(!current.empty(), "build_room_views() must call go_to() to set the starting view.");
 }
@@ -76,6 +80,7 @@ ViewManager::go_to(const std::string &id) {
 	GAME_ASSERT(get_view(id) != nullptr, "view not found: %s", id.c_str());
 	debug_log("<ViewManager> %s -> %s\n", current.c_str(), id.c_str());
 	current = id;
+	popup = nullptr; // 換視角時關掉跳出式特寫
 }
 
 /**
@@ -180,6 +185,12 @@ ViewManager::update() {
 	++play_frames; // 只有在房間裡（沒暫停）才會呼叫 update()，所以暫停時不計時
 
 	View *v = get_view(current);
+	// 放大特寫打開時：Esc 或下方向鍵關掉（不會離開遊戲）
+	if(popup) {
+		bool close = (DC->key_state[ALLEGRO_KEY_DOWN] && !DC->prev_key_state[ALLEGRO_KEY_DOWN])
+			|| (DC->key_state[ALLEGRO_KEY_ESCAPE] && !DC->prev_key_state[ALLEGRO_KEY_ESCAPE]);
+		if(close) { close_popup(); return; }
+	}
 	// 鍵盤也可以轉向／返回：左右方向鍵、下方向鍵或 Esc
 	if(!v->is_closeup) {
 		if(DC->key_state[ALLEGRO_KEY_LEFT] && !DC->prev_key_state[ALLEGRO_KEY_LEFT]) { go_to(v->left); return; }
@@ -224,6 +235,12 @@ ViewManager::update() {
 		return;
 	}
 
+	// 跳出式特寫打開時：點擊交給特寫處理（Closeup::on_click），回傳 true 就關掉
+	if(popup) {
+		if(popup->on_click(m)) close_popup();
+		return;
+	}
+
 	// 返回按鈕優先
 	if(v->is_closeup && m.overlap(btn_back)) {
 		go_to(v->parent);
@@ -241,6 +258,11 @@ ViewManager::update() {
 		if(!held.empty() && h.on_use) {
 			if(h.on_use(held)) inventory.selected = -1;
 			else show_message("Nothing happens.");
+			return;
+		}
+		// 有設定跳出式特寫的熱點：打開特寫
+		if(!h.zoom.empty()) {
+			open_popup(h.zoom);
 			return;
 		}
 		if(h.on_click) h.on_click();
@@ -268,6 +290,186 @@ ViewManager::side_wall_span(double x, double &top, double &bottom) const {
  * @brief 沒有背景圖時，畫出微 3D 的房間：正面的牆、兩側的牆、天花板和地板（單點透視），有鏡子的角落畫上鏡面（#ECFFFF）。
  * @details 正面牆的範圍是 front_wall()。
  */
+// 角落鏡子和層架的大小：寬 corner_w（沿正面牆）、深 corner_d（沿側牆往玩家這邊），畫面上看起來底面是正方形
+static constexpr double corner_w = 0.09, corner_d = 0.5;
+// 層架第 i 層木板的高度（0 最下層，4 最上層），和 draw_shelf 一樣
+static double
+shelf_board_height(int i) {
+	return 0.03 + (object_ratio - 0.03) * i / 4;
+}
+
+/**
+ * @brief 層架上的一個小箱子（用層架自己的座標）。
+ * @details a：左右，0 = 靠房間中間那根柱子、1 = 貼著側牆；b：前後，0 = 貼著正面牆、1 = 層架最前面；
+ * level：放在第幾層木板（0 最下層，4 最上層）；height：箱子的高（佔牆高的比例）；
+ * base：底部離木板多高（疊在別的東西上面時用，佔牆高的比例）。
+ */
+struct ShelfBox
+{
+	double a1, a2, b1, b2;
+	int level;
+	double height;
+	double base;
+};
+// 魔術方塊：放在從上數第二層，靠中間柱子那邊
+static const ShelfBox rubik_box = {0.12, 0.62, 0.3, 0.8, 3, 0.07, 0};
+// 電池座（照使用者的示意圖，兩個視角擺法不同）：
+//   右邊層架（第 1 面朝北看）：扁扁的小盒子，疊在魔術方塊的頂上
+//   左邊層架（第 2 面朝東看）：在魔術方塊旁邊、貼著側牆的直立小盒子
+static const ShelfBox holder_on_cube = {0.27, 0.47, 0.42, 0.68, 3, 0.03, 0.07};
+static const ShelfBox holder_beside = {0.72, 0.92, 0.5, 0.72, 3, 0.085, 0};
+static const ShelfBox &
+holder_box_for(bool left) {
+	return left ? holder_beside : holder_on_cube;
+}
+
+Point
+ViewManager::room_point(double t, double u, double h) const {
+	const int W = scene_w, H = DataCenter::get_instance()->window_height;
+	Rectangle f = front_wall();
+	const double left = f.x1 * (1 - t), right = f.x2 + (W - f.x2) * t;
+	const double top = f.y1 * (1 - t), bottom = f.y2 + (H - f.y2) * t;
+	return Point(left + (right - left) * u, bottom - (bottom - top) * h);
+}
+
+/**
+ * @brief 層架上小箱子的 8 個角。前 4 個是底面、後 4 個是頂面，順序都是：
+ * 後內、後外、前外、前內（內 = 靠房間中間，外 = 貼側牆；後 = 靠正面牆，前 = 靠玩家）。
+ */
+void
+ViewManager::shelf_box_corners(bool left, const ShelfBox &box, Point out[8]) const {
+	const double u_in = left ? corner_w : 1 - corner_w, u_out = left ? 0 : 1;
+	auto u_of = [&](double a) { return u_in + (u_out - u_in) * a; };
+	const double h1 = shelf_board_height(box.level) + box.base, h2 = h1 + box.height;
+	const double t_back = box.b1 * corner_d, t_front = box.b2 * corner_d;
+	const double u_a[4] = {u_of(box.a1), u_of(box.a2), u_of(box.a2), u_of(box.a1)};
+	const double t_a[4] = {t_back, t_back, t_front, t_front};
+	for(int k = 0; k < 4; ++k) {
+		out[k] = room_point(t_a[k], u_a[k], h1);
+		out[k + 4] = room_point(t_a[k], u_a[k], h2);
+	}
+}
+
+// 8 個角的外框，當熱點範圍用
+static Rectangle
+bounds_of(const Point p[8]) {
+	double x1 = p[0].x, y1 = p[0].y, x2 = p[0].x, y2 = p[0].y;
+	for(int k = 1; k < 8; ++k) {
+		x1 = std::min(x1, p[k].x); x2 = std::max(x2, p[k].x);
+		y1 = std::min(y1, p[k].y); y2 = std::max(y2, p[k].y);
+	}
+	return Rectangle(x1, y1, x2, y2);
+}
+
+Rectangle
+ViewManager::rubik_area(bool left) const {
+	Point p[8];
+	shelf_box_corners(left, rubik_box, p);
+	return bounds_of(p);
+}
+
+Rectangle
+ViewManager::battery_holder_area(bool left) const {
+	Point p[8];
+	shelf_box_corners(left, holder_box_for(left), p);
+	return bounds_of(p);
+}
+
+// 畫一個面（四邊形 p0-p1-p2-p3），grid > 0 時畫 grid x grid 的分隔線（魔術方塊的小格子）
+void
+draw_face(const Point &p0, const Point &p1, const Point &p2, const Point &p3, ALLEGRO_COLOR fill, ALLEGRO_COLOR edge, int grid, float thickness) {
+	draw_quad({static_cast<float>(p0.x), static_cast<float>(p0.y), static_cast<float>(p1.x), static_cast<float>(p1.y),
+		static_cast<float>(p2.x), static_cast<float>(p2.y), static_cast<float>(p3.x), static_cast<float>(p3.y)}, fill, edge, thickness);
+	auto lerp = [](const Point &a, const Point &b, double k) { return Point(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k); };
+	for(int i = 1; i < grid; ++i) {
+		const double k = static_cast<double>(i) / grid;
+		Point a = lerp(p0, p1, k), b = lerp(p3, p2, k), c = lerp(p0, p3, k), d = lerp(p1, p2, k);
+		al_draw_line(a.x, a.y, b.x, b.y, edge, thickness);
+		al_draw_line(c.x, c.y, d.x, d.y, edge, thickness);
+	}
+}
+
+/**
+ * @brief 單顆電池座（照使用者的參考圖）正面的細節：一條幾乎整個高度的長凹槽，
+ * 上端是金屬彈簧（負極），下端是圓形金屬接點（正極）。線條粗細跟著大小變，房間裡和特寫裡都能用。
+ */
+void
+draw_battery_slot(double fx1, double fy1, double fx2, double fy2) {
+	const double fw = fx2 - fx1, fh = fy2 - fy1;
+	const double k = std::max(1.0, fw / 14);                  // 線的粗細倍數（房間裡的小電池座是 1）
+	const double sx1 = fx1 + fw * 0.18, sx2 = fx2 - fw * 0.18, sy1 = fy1 + fh * 0.05, sy2 = fy2 - fh * 0.05;
+	const double r = std::min(fw * 0.25, 4.0 * k);
+	// 凹槽：深色，左邊加一條暗邊、右邊一條亮邊，看起來是往內凹的弧面
+	al_draw_filled_rounded_rectangle(sx1, sy1, sx2, sy2, r, r, al_map_rgb(32, 32, 36));
+	al_draw_line(sx1 + 1.5 * k, sy1 + r, sx1 + 1.5 * k, sy2 - r, al_map_rgb(15, 15, 18), 2 * k);
+	al_draw_line(sx2 - 1.5 * k, sy1 + r, sx2 - 1.5 * k, sy2 - r, al_map_rgb(95, 95, 100), k);
+	al_draw_rounded_rectangle(sx1, sy1, sx2, sy2, r, r, al_map_rgb(20, 20, 20), k);
+	const ALLEGRO_COLOR metal = al_map_rgb(205, 205, 210), metal_dark = al_map_rgb(140, 140, 148);
+	const double mx = (sx1 + sx2) / 2, mw = (sx2 - sx1) * 0.32;
+	// 上端彈簧：三圈疊起來的扁橢圓
+	for(int i = 0; i < 3; ++i) {
+		const double cy = sy1 + fh * (0.04 + 0.035 * i);
+		al_draw_ellipse(mx, cy, mw, std::max(1.0, fh * 0.014), i == 1 ? metal : metal_dark, 1.2 * k);
+	}
+	// 下端接點：一個實心的金屬圓片
+	const double by = sy2 - fh * 0.045;
+	al_draw_filled_ellipse(mx, by, mw, std::max(1.2, fh * 0.02), metal);
+	al_draw_ellipse(mx, by, mw, std::max(1.2, fh * 0.02), metal_dark, k);
+}
+
+/**
+ * @brief 畫層架上的魔術方塊和電池座（只有 View::rubik_left / rubik_right 有設的那邊）。
+ * @details 只畫看得到的三個面：頂面、朝玩家的正面、朝房間中間的內側面。
+ */
+void
+ViewManager::draw_shelf_items(bool left) {
+	const View *v = get_view(current);
+	if(!(left ? v->rubik_left : v->rubik_right)) return;
+	const ALLEGRO_COLOR black = al_map_rgb(20, 20, 20);
+	Point p[8];
+	// 電池座：深灰色的小盒子，放一顆電池。第 1 面疊在方塊頂上（凹槽在頂面），第 2 面在方塊旁邊（凹槽在正面）
+	auto draw_holder = [&]() {
+		Point q[8];
+		shelf_box_corners(left, holder_box_for(left), q);
+		const ALLEGRO_COLOR body = al_map_rgb(70, 70, 75), top = al_map_rgb(105, 105, 110), side = al_map_rgb(50, 50, 55);
+		draw_face(q[7], q[6], q[5], q[4], top, black, 0);
+		draw_face(q[7], q[6], q[2], q[3], body, black, 0);
+		draw_face(q[4], q[7], q[3], q[0], side, black, 0);
+		if(left) {
+			// 單顆電池座的凹槽、彈簧、接點（和特寫共用 draw_battery_slot）
+			// 正面的範圍：左邊層架時外側在左邊，q[2] 會在 q[3] 左邊，所以取 min / max
+			draw_battery_slot(std::min(q[2].x, q[3].x), q[7].y, std::max(q[2].x, q[3].x), q[3].y);
+		} else {
+			// 凹槽：頂面四個角往中間縮，畫成一個小一點的黑色四邊形
+			const double cx = (q[4].x + q[5].x + q[6].x + q[7].x) / 4, cy = (q[4].y + q[5].y + q[6].y + q[7].y) / 4;
+			auto inset = [&](const Point &pt) { return Point(cx + (pt.x - cx) * 0.6, cy + (pt.y - cy) * 0.6); };
+			draw_face(inset(q[4]), inset(q[5]), inset(q[6]), inset(q[7]), al_map_rgb(25, 25, 25), al_map_rgb(150, 150, 155), 0);
+		}
+	};
+	// 第 2 面：電池座在方塊後面一點，先畫它再畫方塊；第 1 面：電池座疊在方塊上，方塊畫完再畫它
+	if(left) draw_holder();
+	// 魔術方塊：發射雷射的藍色面朝西（右邊層架時是內側面，左邊層架時是正面），另一個看得到的側面是紅色，頂面白色
+	shelf_box_corners(left, rubik_box, p);
+	const ALLEGRO_COLOR red = al_map_rgb(215, 40, 40), blue = al_map_rgb(40, 90, 210), white = al_map_rgb(245, 245, 245);
+	const ALLEGRO_COLOR front_color = left ? blue : red, inner_color = left ? red : blue;
+	draw_face(p[7], p[6], p[5], p[4], white, black, 3);       // 頂面
+	draw_face(p[7], p[6], p[2], p[3], front_color, black, 3); // 正面（朝玩家）
+	draw_face(p[4], p[7], p[3], p[0], inner_color, black, 3); // 內側面（朝房間中間）
+	// 藍色面正中間的小洞（發射雷射用）：取藍色那面四個角的中心，大小跟著那面在畫面上的寬高（側面看起來比較窄，洞也會變扁）
+	{
+		const Point *q[4] = {&p[7], &p[6], &p[2], &p[3]};          // 正面
+		if(!left) { q[0] = &p[4]; q[1] = &p[7]; q[2] = &p[3]; q[3] = &p[0]; } // 內側面
+		double cx = 0, cy = 0, x1 = q[0]->x, x2 = q[0]->x, y1 = q[0]->y, y2 = q[0]->y;
+		for(const Point *pt : q) {
+			cx += pt->x / 4; cy += pt->y / 4;
+			x1 = std::min(x1, pt->x); x2 = std::max(x2, pt->x); y1 = std::min(y1, pt->y); y2 = std::max(y2, pt->y);
+		}
+		const double rx = std::max(1.5, (x2 - x1) * 0.11), ry = std::max(1.5, (y2 - y1) * 0.11);
+		al_draw_filled_ellipse(cx, cy, rx, ry, al_map_rgb(10, 10, 10));
+	}
+	if(!left) draw_holder();
+}
+
 void
 ViewManager::draw_room_frame(const View &v, int W, int H) {
 	const ALLEGRO_COLOR line = al_map_rgb(30, 30, 30);
@@ -292,13 +494,10 @@ ViewManager::draw_room_frame(const View &v, int W, int H) {
 
 	// 房間裡的一個點：t = 深度（0 在正面牆、1 在畫面邊緣），u = 左右（0 左牆、1 右牆），h = 高度（0 地板、1 天花板）
 	auto room_pt = [&](double t, double u, double h, std::vector<float> &out) {
-		const double left = f.x1 * (1 - t), right = f.x2 + (W - f.x2) * t;
-		const double top = f.y1 * (1 - t), bottom = f.y2 + (H - f.y2) * t;
-		out.push_back(static_cast<float>(left + (right - left) * u));
-		out.push_back(static_cast<float>(bottom - (bottom - top) * h));
+		const Point p = room_point(t, u, h);
+		out.push_back(static_cast<float>(p.x));
+		out.push_back(static_cast<float>(p.y));
 	};
-	// 角落鏡子和層架的大小：寬 sw（沿正面牆）、深 sd（沿側牆往玩家這邊），畫面上看起來底面是正方形
-	const double corner_w = 0.09, corner_d = 0.5;
 	// 鏡子：45 度斜放在角落，從正面牆上（離角落 corner_w）斜到側牆上（離角落 corner_d），大小和層架差不多；高度是牆高的 2/3，下緣貼地板
 	auto draw_mirror = [&](bool left) {
 		const double u_wall = left ? corner_w : 1 - corner_w; // 在正面牆上那一邊
@@ -338,6 +537,8 @@ ViewManager::draw_room_frame(const View &v, int W, int H) {
 			al_draw_line(front_in[0], front_in[1], front_out[0], front_out[1], metal, 6);  // 前面的橫桿
 			al_draw_line(back_in[0], back_in[1], front_in[0], front_in[1], metal, 4);     // 內側的橫桿
 		}
+		// 層架上的東西（魔術方塊、電池座）：畫在木板上面、前面兩根柱子後面
+		draw_shelf_items(left);
 		// 前面兩根柱子
 		post(sd, u_in, 7); post(sd, u_out, 7);
 	};
@@ -359,6 +560,16 @@ ViewManager::draw_room_frame(const View &v, int W, int H) {
 		// 正面牆正中間的垂直線
 		const float cx = static_cast<float>((f.x1 + f.x2) / 2);
 		al_draw_line(cx, static_cast<float>(f.y1), cx, static_cast<float>(f.y2), guide, 2);
+		// 紅色參考線：魔術方塊雷射口（藍色面正中間）的高度，畫成一圈等高線（左側牆、正面牆、右側牆），每個視角都有
+		{
+			const double h = shelf_board_height(rubik_box.level) + rubik_box.base + rubik_box.height / 2;
+			std::vector<float> p;
+			room_pt(1, 0, h, p); room_pt(0, 0, h, p); room_pt(0, 1, h, p); room_pt(1, 1, h, p);
+			const ALLEGRO_COLOR laser_guide = al_map_rgb(230, 30, 30);
+			al_draw_line(p[0], p[1], p[2], p[3], laser_guide, 2);
+			al_draw_line(p[2], p[3], p[4], p[5], laser_guide, 2);
+			al_draw_line(p[4], p[5], p[6], p[7], laser_guide, 2);
+		}
 	}
 }
 
@@ -498,72 +709,14 @@ ViewManager::draw() {
 	// 熱點：佔位模式（沒背景圖）一律畫出框框；有圖時只有滑鼠移上去或 F1 除錯模式才畫
 	// 滑鼠在工具區上時，不算指到後面的熱點
 	const Hotspot *hovered = nullptr;
-	if(m.x < scene_w)
+	if(m.x < scene_w && !popup) // 跳出式特寫打開時，後面的熱點不算被指到
 		for(auto it = v->hotspots.rbegin(); it != v->hotspots.rend(); ++it)
 			if(it->enabled && m.overlap(it->area)) { hovered = &*it; break; }
-	for(const Hotspot &h : v->hotspots) {
-		if(!h.enabled) continue;
-		const Rectangle &a = h.area;
-		bool is_hover = (&h == hovered);
-		// 有顏色的熱點（例如門）：填色 + 外框。鏡子色的門用和鏡子一樣的外框，其他顏色用同色系深一點的外框
-		ALLEGRO_COLOR edge = al_map_rgb(150, 190, 190);
-		if(h.has_color) {
-			unsigned char r, g, b;
-			al_unmap_rgb(h.color, &r, &g, &b);
-			if(!(r == 0xEC && g == 0xFF && b == 0xFF)) edge = al_map_rgb(r * 7 / 10, g * 7 / 10, b * 7 / 10);
-		}
-		if(h.has_color && h.rotated) {
-			draw_rotated_cube(a, h.color, edge, h.text, h.text_on_right);
-		} else if(h.has_color && h.shape.size() == 8) {
-			draw_quad(h.shape, h.color, edge, 4);
-		} else if(h.has_color) {
-			if(h.depth > 0) {
-				// 立體箱子（照使用者草圖的角度）：後面那圈比正面往左右各寬 depth、往上高 1.4 倍 depth，
-				// 所以看得到頂面和左右兩側；先畫下、左、右、上四個面，最後畫正面蓋住多出來的部分
-				const double d = h.depth, dy = h.depth * 1.4;
-				const Point c[4] = {Point(a.x1, a.y1), Point(a.x2, a.y1), Point(a.x2, a.y2), Point(a.x1, a.y2)};
-				const Point b[4] = {Point(a.x1 - d, a.y1 - dy), Point(a.x2 + d, a.y1 - dy), Point(a.x2 + d, a.y2 - dy), Point(a.x1 - d, a.y2 - dy)};
-				unsigned char r, g, bl;
-				al_unmap_rgb(h.color, &r, &g, &bl);
-				const int order[4] = {2, 3, 1, 0};              // 面的編號：0 上、1 右、2 下、3 左
-				const double shade[4] = {1.12, 0.78, 0.7, 0.78}; // 頂面亮一點，側面暗一點
-				for(int k : order) {
-					const int n = (k + 1) % 4;
-					auto sc = [&](unsigned char x) { return static_cast<unsigned char>(std::min(255.0, x * shade[k])); };
-					draw_quad({static_cast<float>(c[k].x), static_cast<float>(c[k].y), static_cast<float>(c[n].x), static_cast<float>(c[n].y),
-						static_cast<float>(b[n].x), static_cast<float>(b[n].y), static_cast<float>(b[k].x), static_cast<float>(b[k].y)},
-						al_map_rgb(sc(r), sc(g), sc(bl)), edge, 2);
-				}
-			}
-			al_draw_filled_rectangle(a.x1, a.y1, a.x2, a.y2, h.color);
-			al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, edge, 4);
-			if(h.grid > 0) {
-				const double gx1 = a.x1 + h.grid_margin, gy1 = a.y1 + h.grid_margin;
-				const double gx2 = a.x2 - h.grid_margin, gy2 = a.y2 - h.grid_margin;
-				al_draw_rectangle(gx1, gy1, gx2, gy2, edge, 2);
-				for(int k = 1; k < h.grid; ++k) {
-					const double x = gx1 + (gx2 - gx1) * k / h.grid, y = gy1 + (gy2 - gy1) * k / h.grid;
-					al_draw_line(x, gy1, x, gy2, edge, 2);
-					al_draw_line(gx1, y, gx2, y, edge, 2);
-				}
-			}
-		} else if(v->image_path.empty() && h.text.empty()) {
-			al_draw_filled_rectangle(a.x1, a.y1, a.x2, a.y2, al_map_rgb(230, 230, 230));
-		}
-		if(v->image_path.empty() && !h.text.empty() && !h.rotated) {
-			ALLEGRO_FONT *f = FC->caviar_dreams[FontSize::LARGE];
-			al_draw_text(f, al_map_rgb(60, 60, 60), a.center_x(), a.center_y() - al_get_font_line_height(f) / 2.,
-				ALLEGRO_ALIGN_CENTRE, h.text.c_str());
-		}
-		if(v->image_path.empty() && !h.has_color && !h.label.empty())
-			al_draw_text(FC->caviar_dreams[FontSize::SMALL], al_map_rgb(60, 60, 60),
-				a.center_x(), a.center_y() - 6, ALLEGRO_ALIGN_CENTRE, h.label.c_str());
-		if(is_hover || debug_mode || (v->image_path.empty() && !h.has_color && h.text.empty())) {
-			ALLEGRO_COLOR c = is_hover ? al_map_rgb(230, 140, 0) : al_map_rgb(120, 120, 120);
-			if(h.shape.size() == 8) al_draw_polygon(h.shape.data(), 4, ALLEGRO_LINE_JOIN_ROUND, c, is_hover ? 3 : 1, 1);
-			else al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, c, is_hover ? 3 : 1);
-		}
-	}
+	for(const Hotspot &h : v->hotspots)
+		if(h.enabled) draw_hotspot(*v, h, &h == hovered);
+
+	// 放大特寫：在場景中間的框裡把同一群組的熱點放大畫出來
+	if(popup) popup->draw(Rectangle(0, 0, W, H));
 
 	// 返回按鈕（特寫視角才有；左右轉向按鈕在右側欄）
 	if(v->is_closeup) draw_arrow_button(btn_back, 2, m.overlap(btn_back));
@@ -589,6 +742,148 @@ ViewManager::draw() {
 	if(debug_mode) {
 		al_draw_textf(FC->courier_new[FontSize::MEDIUM], al_map_rgb(0, 140, 0), W - 12, 10, ALLEGRO_ALIGN_RIGHT,
 			"(%d, %d)", (int)m.x, (int)m.y);
+	}
+}
+
+/**
+ * @brief 畫一個熱點（填色、立體箱子、格線、字、滑鼠移上去的框）。
+ */
+void
+ViewManager::draw_hotspot(const View &view, const Hotspot &h, bool is_hover, bool skip_text) {
+	FontCenter *FC = FontCenter::get_instance();
+	const View *v = &view;
+	const Rectangle &a = h.area;
+	if(h.invisible) {
+		if(is_hover || debug_mode)
+			al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, is_hover ? al_map_rgb(230, 140, 0) : al_map_rgb(120, 120, 120), is_hover ? 3 : 1);
+		return;
+	}
+	// 有顏色的熱點（例如門）：填色 + 外框。鏡子色的門用和鏡子一樣的外框，其他顏色用同色系深一點的外框
+	ALLEGRO_COLOR edge = al_map_rgb(150, 190, 190);
+	if(h.has_color) {
+		unsigned char r, g, b;
+		al_unmap_rgb(h.color, &r, &g, &b);
+		if(!(r == 0xEC && g == 0xFF && b == 0xFF)) edge = al_map_rgb(r * 7 / 10, g * 7 / 10, b * 7 / 10);
+	}
+	if(h.has_color && h.rotated) {
+		draw_rotated_cube(a, h.color, edge, h.text, h.text_on_right);
+	} else if(h.has_color && h.shape.size() == 8) {
+		draw_quad(h.shape, h.color, edge, 4);
+	} else if(h.has_color) {
+		if(h.depth > 0) {
+			// 立體箱子（照使用者草圖的角度）：後面那圈比正面往左右各寬 depth、往上高 1.4 倍 depth，
+			// 所以看得到頂面和左右兩側；先畫下、左、右、上四個面，最後畫正面蓋住多出來的部分
+			const double d = h.depth, dy = h.depth * 1.4;
+			const Point c[4] = {Point(a.x1, a.y1), Point(a.x2, a.y1), Point(a.x2, a.y2), Point(a.x1, a.y2)};
+			const Point b[4] = {Point(a.x1 - d, a.y1 - dy), Point(a.x2 + d, a.y1 - dy), Point(a.x2 + d, a.y2 - dy), Point(a.x1 - d, a.y2 - dy)};
+			unsigned char r, g, bl;
+			al_unmap_rgb(h.color, &r, &g, &bl);
+			const int order[4] = {2, 3, 1, 0};              // 面的編號：0 上、1 右、2 下、3 左
+			const double shade[4] = {1.12, 0.78, 0.7, 0.78}; // 頂面亮一點，側面暗一點
+			for(int k : order) {
+				const int n = (k + 1) % 4;
+				auto sc = [&](unsigned char x) { return static_cast<unsigned char>(std::min(255.0, x * shade[k])); };
+				draw_quad({static_cast<float>(c[k].x), static_cast<float>(c[k].y), static_cast<float>(c[n].x), static_cast<float>(c[n].y),
+					static_cast<float>(b[n].x), static_cast<float>(b[n].y), static_cast<float>(b[k].x), static_cast<float>(b[k].y)},
+					al_map_rgb(sc(r), sc(g), sc(bl)), edge, 2);
+			}
+		}
+		al_draw_filled_rectangle(a.x1, a.y1, a.x2, a.y2, h.color);
+		al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, edge, 4);
+		if(h.grid > 0) {
+			const double gx1 = a.x1 + h.grid_margin, gy1 = a.y1 + h.grid_margin;
+			const double gx2 = a.x2 - h.grid_margin, gy2 = a.y2 - h.grid_margin;
+			al_draw_rectangle(gx1, gy1, gx2, gy2, edge, 2);
+			for(int k = 1; k < h.grid; ++k) {
+				const double x = gx1 + (gx2 - gx1) * k / h.grid, y = gy1 + (gy2 - gy1) * k / h.grid;
+				al_draw_line(x, gy1, x, gy2, edge, 2);
+				al_draw_line(gx1, y, gx2, y, edge, 2);
+			}
+		}
+	} else if(v->image_path.empty() && h.text.empty()) {
+		al_draw_filled_rectangle(a.x1, a.y1, a.x2, a.y2, al_map_rgb(230, 230, 230));
+	}
+	if(v->image_path.empty() && !h.text.empty() && !h.rotated && !skip_text) {
+		ALLEGRO_FONT *f = FC->caviar_dreams[FontSize::LARGE];
+		al_draw_text(f, al_map_rgb(60, 60, 60), a.center_x(), a.center_y() - al_get_font_line_height(f) / 2.,
+			ALLEGRO_ALIGN_CENTRE, h.text.c_str());
+	}
+	if(v->image_path.empty() && !h.has_color && !h.label.empty())
+		al_draw_text(FC->caviar_dreams[FontSize::SMALL], al_map_rgb(60, 60, 60),
+			a.center_x(), a.center_y() - 6, ALLEGRO_ALIGN_CENTRE, h.label.c_str());
+	if(is_hover || debug_mode || (v->image_path.empty() && !h.has_color && h.text.empty())) {
+		ALLEGRO_COLOR c = is_hover ? al_map_rgb(230, 140, 0) : al_map_rgb(120, 120, 120);
+		if(h.shape.size() == 8) al_draw_polygon(h.shape.data(), 4, ALLEGRO_LINE_JOIN_ROUND, c, is_hover ? 3 : 1, 1);
+		else al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, c, is_hover ? 3 : 1);
+	}
+}
+
+void
+ViewManager::add_popup(const std::string &id, std::unique_ptr<Closeup> p) {
+	popups[id] = std::move(p);
+}
+
+void
+ViewManager::open_popup(const std::string &id) {
+	auto it = popups.find(id);
+	GAME_ASSERT(it != popups.end(), "popup not found: %s (call add_popup first)", id.c_str());
+	popup = it->second.get();
+	popup->on_open();
+}
+
+/**
+ * @brief 把 view_id 視角裡 zoom == group 的熱點放大畫在 panel 框裡（框本身由 Closeup 畫）。
+ * @details 先算出群組所有熱點（含立體箱子的側面、頂面）合起來的範圍，再用 Allegro 的 transform 縮放、
+ * 移到框的正中間，用跟平常一樣的 draw_hotspot() 畫，所以外觀跟房間裡的一模一樣，只是變大。
+ * 格子上的字另外用大字型直接畫，避免把小字放大後變糊。
+ */
+void
+ViewManager::draw_hotspot_group(const std::string &view_id, const std::string &zoom_group, const Rectangle &panel) {
+	const View *vp = get_view(view_id);
+	GAME_ASSERT(vp != nullptr, "view not found: %s", view_id.c_str());
+	const View &v = *vp;
+	// 群組的範圍
+	bool found = false;
+	double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+	for(const Hotspot &h : v.hotspots) {
+		if(!h.enabled || h.zoom != zoom_group) continue;
+		double a1 = h.area.x1, b1 = h.area.y1, a2 = h.area.x2, b2 = h.area.y2;
+		if(h.has_color && h.depth > 0) { a1 -= h.depth; a2 += h.depth; b1 -= h.depth * 1.4; }
+		if(!found) { x1 = a1; y1 = b1; x2 = a2; y2 = b2; found = true; }
+		else { x1 = std::min(x1, a1); y1 = std::min(y1, b1); x2 = std::max(x2, a2); y2 = std::max(y2, b2); }
+	}
+	if(!found) return;
+	const double px1 = panel.x1, py1 = panel.y1, px2 = panel.x2, py2 = panel.y2;
+	const double pw = px2 - px1, ph = py2 - py1;
+	// 縮放：群組範圍放進框裡，上下左右各留一點空白
+	const double pad = 30;
+	const double s = std::min((pw - 2 * pad) / (x2 - x1), (ph - 2 * pad) / (y2 - y1));
+	const double cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, pcx = (px1 + px2) / 2, pcy = (py1 + py2) / 2;
+	ALLEGRO_TRANSFORM T, old;
+	al_copy_transform(&old, al_get_current_transform());
+	al_identity_transform(&T);
+	al_translate_transform(&T, -cx, -cy);
+	al_scale_transform(&T, s, s);
+	al_translate_transform(&T, pcx, pcy);
+	al_compose_transform(&T, &old);
+	al_use_transform(&T);
+	for(const Hotspot &h : v.hotspots)
+		if(h.enabled && h.zoom == zoom_group) draw_hotspot(v, h, false, true);
+	al_use_transform(&old);
+	// 格子上的字：用放大後的字級重新載入一次字型（只有第一次會載入）
+	const int size = static_cast<int>(FontSize::LARGE * s);
+	if(!zoom_font || zoom_font_size != size) {
+		if(zoom_font) al_destroy_font(zoom_font);
+		zoom_font = al_load_ttf_font("./assets/font/Caviar_Dreams_Bold.ttf", size, 0);
+		GAME_ASSERT(zoom_font != nullptr, "cannot load zoom font for ViewManager.");
+		zoom_font_size = size;
+	}
+	if(!v.image_path.empty()) return;
+	for(const Hotspot &h : v.hotspots) {
+		if(!h.enabled || h.zoom != zoom_group || h.text.empty() || h.rotated) continue;
+		const double tx = pcx + (h.area.center_x() - cx) * s, ty = pcy + (h.area.center_y() - cy) * s;
+		al_draw_text(zoom_font, al_map_rgb(60, 60, 60), tx, ty - al_get_font_line_height(zoom_font) / 2.,
+			ALLEGRO_ALIGN_CENTRE, h.text.c_str());
 	}
 }
 
