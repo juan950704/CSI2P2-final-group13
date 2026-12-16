@@ -59,6 +59,10 @@ ViewManager::init() {
 	views.clear();
 	popup = nullptr;
 	popups.clear();
+	items.clear();
+	flags.clear();
+	lasers.clear();
+	active_lasers.clear();
 	build_room_views(*this);
 	GAME_ASSERT(!current.empty(), "build_room_views() must call go_to() to set the starting view.");
 }
@@ -146,6 +150,32 @@ ViewManager::add_pickup(const std::string &view_id, int x1, int y1, int x2, int 
 }
 
 void
+ViewManager::add_item(std::unique_ptr<PickupItem> item) {
+	PickupItem *it = item.get();
+	ItemInfo info;
+	info.id = it->id();
+	info.name = it->name();
+	info.color = it->color();
+	info.icon = [it](const Rectangle &r) { it->draw_icon(r); };
+	inventory.define_item(info);
+	for(const auto &p : it->places()) {
+		Hotspot h;
+		h.area = p.second;
+		h.label = it->name();
+		h.id = it->id();
+		if(it->draws_itself()) {
+			const std::string view_id = p.first;
+			h.painter = [this, it, view_id](const Rectangle &a) { it->draw_in_room(*this, view_id, a); };
+		} else {
+			h.invisible = true; // 外觀由房間的其他程式畫好了
+		}
+		h.on_click = [this, it]() { it->pick_up(*this); };
+		add_hotspot(p.first, h);
+	}
+	items.push_back(std::move(item));
+}
+
+void
 ViewManager::add_item_closeup(const std::string &item_id, ALLEGRO_COLOR color) {
 	const ItemInfo *info = inventory.get_info(item_id);
 	GAME_ASSERT(info != nullptr && !info->closeup.empty(), "item %s has no closeup id.", item_id.c_str());
@@ -203,10 +233,11 @@ ViewManager::update() {
 		if(back) { go_to(v->parent); return; }
 	}
 
-	// 只處理「這一幀剛按下」的左鍵，避免切換後同一次點擊又觸發新畫面的熱點
 	const Point &m = DC->mouse;
 	// 右鍵：放下手上的道具
 	if(DC->mouse_state[2] && !DC->prev_mouse_state[2]) inventory.selected = -1;
+
+	// 只處理「這一幀剛按下」的左鍵，避免切換後同一次點擊又觸發新畫面的熱點
 	if(!(DC->mouse_state[1] && !DC->prev_mouse_state[1])) return;
 
 	// 右側欄：點到這裡就不會再點到場景
@@ -221,22 +252,19 @@ ViewManager::update() {
 		if(inventory.on_scroll_down(m)) { inventory.scroll(1); return; }
 		int i = inventory.item_at(m);
 		if(i < 0) return;
-		int sel = inventory.selected;
-		if(sel < 0) {
-			inventory.selected = i;                    // 拿起道具
-		} else if(sel == i) {
-			inventory.selected = -1;                   // 再點一次：打開道具特寫
-			open_item_closeup(inventory.item(i));
-		} else {
-			std::string a = inventory.item(sel), b = inventory.item(i); // 拿著 a 點 b：組合
-			inventory.selected = -1;
-			if(!inventory.try_combine(a, b)) show_message("These can't be combined.");
-		}
+		click_inventory_slot(i);
 		return;
 	}
 
 	// 跳出式特寫打開時：點擊交給特寫處理（Closeup::on_click），回傳 true 就關掉
+	// 手上拿著道具點框裡面：交給 Closeup::on_use（用掉了就放下道具，不能用就顯示 "Nothing happens."）
+	const std::string held = inventory.selected_id();
 	if(popup) {
+		if(!held.empty() && m.overlap(popup->panel())) {
+			if(popup->on_use(m, held)) inventory.selected = -1;
+			else show_message("Nothing happens.");
+			return;
+		}
 		if(popup->on_click(m)) close_popup();
 		return;
 	}
@@ -253,21 +281,37 @@ ViewManager::update() {
 		// 先複製一份，因為 on_click 或 go_to 之後 v 的內容可能被改變
 		Hotspot h = *it;
 		debug_log("<ViewManager> clicked hotspot: %s\n", h.label.c_str());
-		// 手上拿著道具，而且這個熱點可以使用道具
-		std::string held = inventory.selected_id();
-		if(!held.empty() && h.on_use) {
-			if(h.on_use(held)) inventory.selected = -1;
-			else show_message("Nothing happens.");
-			return;
-		}
-		// 有設定跳出式特寫的熱點：打開特寫
+		// 有設定跳出式特寫的熱點：打開特寫（優先：就算手上拿著道具也只是打開特寫，要在特寫裡再點一次才會使用）
 		if(!h.zoom.empty()) {
 			open_popup(h.zoom);
+			return;
+		}
+		// 手上拿著道具：這個熱點能用就使用，不能用就顯示 "Nothing happens."（道具還拿在手上，按右鍵放下）
+		if(!held.empty()) {
+			if(h.on_use && h.on_use(held)) inventory.selected = -1;
+			else show_message("Nothing happens.");
 			return;
 		}
 		if(h.on_click) h.on_click();
 		if(!h.target.empty()) go_to(h.target);
 		return;
+	}
+	// 手上拿著道具點到空的地方
+	if(!held.empty()) show_message("Nothing happens.");
+}
+
+void
+ViewManager::click_inventory_slot(int i) {
+	int sel = inventory.selected;
+	if(sel < 0) {
+		inventory.selected = i;                    // 拿起道具
+	} else if(sel == i) {
+		inventory.selected = -1;                   // 再點一次：打開道具特寫
+		open_item_closeup(inventory.item(i));
+	} else {
+		std::string a = inventory.item(sel), b = inventory.item(i); // 拿著 a 點 b：組合
+		inventory.selected = -1;
+		if(!inventory.try_combine(a, b)) show_message("These can't be combined.");
 	}
 }
 
@@ -347,6 +391,88 @@ ViewManager::room_point(double t, double u, double h) const {
  * @brief 層架上小箱子的 8 個角。前 4 個是底面、後 4 個是頂面，順序都是：
  * 後內、後外、前外、前內（內 = 靠房間中間，外 = 貼側牆；後 = 靠正面牆，前 = 靠玩家）。
  */
+LaserPoint
+ViewManager::rubik_face_center(bool left, bool front) const {
+	const double u_in = left ? corner_w : 1 - corner_w, u_out = left ? 0 : 1;
+	auto u_of = [&](double a) { return u_in + (u_out - u_in) * a; };
+	if(front) return LaserPoint{rubik_box.b2 * corner_d, u_of((rubik_box.a1 + rubik_box.a2) / 2)};
+	return LaserPoint{(rubik_box.b1 + rubik_box.b2) / 2 * corner_d, u_of(rubik_box.a1)};
+}
+
+LaserPoint
+ViewManager::rubik_hole(bool left) const {
+	const double u_in = left ? corner_w : 1 - corner_w, u_out = left ? 0 : 1;
+	auto u_of = [&](double a) { return u_in + (u_out - u_in) * a; };
+	if(left) // 左邊層架（朝東看）：藍色面是正面，洞在正面中間
+		return LaserPoint{rubik_box.b2 * corner_d, u_of((rubik_box.a1 + rubik_box.a2) / 2)};
+	// 右邊層架（朝北看）：藍色面是朝房間中間的內側面
+	return LaserPoint{(rubik_box.b1 + rubik_box.b2) / 2 * corner_d, u_of(rubik_box.a1)};
+}
+
+double
+ViewManager::rubik_hole_height() const {
+	return shelf_board_height(rubik_box.level) + rubik_box.base + rubik_box.height / 2;
+}
+
+void
+ViewManager::set_laser(const std::string &id, bool on) {
+	GAME_ASSERT(lasers.count(id), "laser pattern not found: %s", id.c_str());
+	if(on) active_lasers.insert(id);
+	else active_lasers.erase(id);
+}
+
+/**
+ * @brief 畫目前打開的雷射：每段折線切成很多小段，每小段畫成一塊四邊形，越靠近玩家（t 越大）越粗，中間再畫一條淺色的亮芯。
+ */
+void
+ViewManager::draw_lasers(const View &v) {
+	if(v.is_closeup) return;
+	const Rectangle f = front_wall();
+	const double fh = f.y2 - f.y1;
+	// 光束可以延伸到畫面外（路徑的端點寫得比較遠），只畫在房間畫面裡，不要蓋到右邊的道具欄
+	int cx, cy, cw, ch;
+	al_get_clipping_rectangle(&cx, &cy, &cw, &ch);
+	al_set_clipping_rectangle(0, 0, static_cast<int>(scene_w), DataCenter::get_instance()->window_height);
+	for(const std::string &id : active_lasers) {
+		const LaserPattern &lp = lasers.at(id);
+		auto it = lp.paths.find(v.id);
+		if(it == lp.paths.end()) continue;
+		unsigned char r, g, b;
+		al_unmap_rgb(lp.color, &r, &g, &b);
+		const ALLEGRO_COLOR core = al_map_rgb((r + 255 * 2) / 3, (g + 255 * 2) / 3, (b + 255 * 2) / 3);
+		for(const std::vector<LaserPoint> &path : it->second) {
+			// 沿著折線取樣：畫面上的點和那裡的粗細
+			std::vector<Point> pts;
+			std::vector<double> half;
+			for(size_t i = 0; i + 1 < path.size(); ++i) {
+				const int steps = 24;
+				for(int k = (i == 0 ? 0 : 1); k <= steps; ++k) {
+					const double s = static_cast<double>(k) / steps;
+					const double t = path[i].t + (path[i + 1].t - path[i].t) * s;
+					const double u = path[i].u + (path[i + 1].u - path[i].u) * s;
+					pts.push_back(room_point(t, u, lp.h));
+					const double wall_h = room_point(t, u, 0).y - room_point(t, u, 1).y; // 這個深度的牆高
+					half.push_back(lp.width / 2 * wall_h / fh);
+				}
+			}
+			for(int pass = 0; pass < 2; ++pass) { // 0：光束，1：中間的亮芯
+				const double k = pass == 0 ? 1.0 : 0.35;
+				const ALLEGRO_COLOR c = pass == 0 ? lp.color : core;
+				for(size_t i = 0; i + 1 < pts.size(); ++i) {
+					const float q[8] = {
+						static_cast<float>(pts[i].x), static_cast<float>(pts[i].y - half[i] * k),
+						static_cast<float>(pts[i + 1].x), static_cast<float>(pts[i + 1].y - half[i + 1] * k),
+						static_cast<float>(pts[i + 1].x), static_cast<float>(pts[i + 1].y + half[i + 1] * k),
+						static_cast<float>(pts[i].x), static_cast<float>(pts[i].y + half[i] * k)};
+					al_draw_filled_triangle(q[0], q[1], q[2], q[3], q[4], q[5], c);
+					al_draw_filled_triangle(q[0], q[1], q[4], q[5], q[6], q[7], c);
+				}
+			}
+		}
+	}
+	al_set_clipping_rectangle(cx, cy, cw, ch);
+}
+
 void
 ViewManager::shelf_box_corners(bool left, const ShelfBox &box, Point out[8]) const {
 	const double u_in = left ? corner_w : 1 - corner_w, u_out = left ? 0 : 1;
@@ -420,6 +546,7 @@ ViewManager::draw_wall_holder(bool on_front) {
 		const double x1 = std::min(top1.x, top2.x), x2 = std::max(top1.x, top2.x);
 		const double y1 = (top1.y + top2.y) / 2, y2 = (bot1.y + bot2.y) / 2;
 		draw_battery_slot(x1, y1, x2, y2);
+		if(flag(i == 0 ? GameFlag::battery2_left : GameFlag::battery2_right)) draw_battery_in_slot(x1, y1, x2, y2);
 	}
 }
 
@@ -489,6 +616,25 @@ draw_battery_slot(double fx1, double fy1, double fx2, double fy2) {
 	al_draw_ellipse(mx, by, mw, std::max(1.2, fh * 0.02), metal_dark, k);
 }
 
+void
+draw_battery_in_slot(double fx1, double fy1, double fx2, double fy2) {
+	const double fw = fx2 - fx1, fh = fy2 - fy1;
+	// 跟 draw_battery_slot 的凹槽同一個範圍，左右再縮一點
+	const double x1 = fx1 + fw * 0.22, x2 = fx2 - fw * 0.22, y1 = fy1 + fh * 0.08, y2 = fy2 - fh * 0.08;
+	const double w = x2 - x1, h = y2 - y1, rad = w * 0.25;
+	const double nub = h * 0.04, cap_y = y1 + nub + h * 0.2; // 上面是正極：凸點 + 銀色那段
+	const ALLEGRO_COLOR dark = al_map_rgb(20, 20, 20), blue = al_map_rgb(40, 70, 160), silver = al_map_rgb(205, 205, 210);
+	const float lw = static_cast<float>(std::max(1.0, w / 14));
+	al_draw_filled_rectangle(x1 + w * 0.3, y1, x2 - w * 0.3, y1 + nub + 1, silver); // 正極凸點
+	al_draw_filled_rounded_rectangle(x1, y1 + nub, x2, y2, rad, rad, silver);
+	al_draw_filled_rounded_rectangle(x1, cap_y, x2, y2, rad, rad, blue);
+	al_draw_filled_rectangle(x1, cap_y, x2, cap_y + rad, blue);
+	// 圓柱的亮面（左邊）
+	al_draw_line(x1 + w * 0.25, cap_y + rad, x1 + w * 0.25, y2 - rad, al_map_rgba(255, 255, 255, 110), static_cast<float>(std::max(1.0, w * 0.12)));
+	al_draw_rounded_rectangle(x1, y1 + nub, x2, y2, rad, rad, dark, lw);
+	al_draw_line(x1, cap_y, x2, cap_y, dark, lw);
+}
+
 /**
  * @brief 畫層架上的東西：最下層的 USB（View::usb_left / usb_right），魔術方塊和電池座（View::rubik_left / rubik_right 有設的那邊）。
  * @details 只畫看得到的三個面：頂面、朝玩家的正面、朝房間中間的內側面。
@@ -535,11 +681,18 @@ ViewManager::draw_shelf_items(bool left) {
 			// 單顆電池座的凹槽、彈簧、接點（和特寫共用 draw_battery_slot）
 			// 正面的範圍：左邊層架時外側在左邊，q[2] 會在 q[3] 左邊，所以取 min / max
 			draw_battery_slot(std::min(q[2].x, q[3].x), q[7].y, std::max(q[2].x, q[3].x), q[3].y);
+			if(flag(GameFlag::battery1))
+				draw_battery_in_slot(std::min(q[2].x, q[3].x), q[7].y, std::max(q[2].x, q[3].x), q[3].y);
 		} else {
 			// 凹槽：頂面四個角往中間縮，畫成一個小一點的黑色四邊形
 			const double cx = (q[4].x + q[5].x + q[6].x + q[7].x) / 4, cy = (q[4].y + q[5].y + q[6].y + q[7].y) / 4;
 			auto inset = [&](const Point &pt) { return Point(cx + (pt.x - cx) * 0.6, cy + (pt.y - cy) * 0.6); };
 			draw_face(inset(q[4]), inset(q[5]), inset(q[6]), inset(q[7]), al_map_rgb(25, 25, 25), al_map_rgb(150, 150, 155), 0);
+			// 放了電池：凹槽裡看到躺著的藍色電池
+			if(flag(GameFlag::battery1)) {
+				auto inset2 = [&](const Point &pt) { return Point(cx + (pt.x - cx) * 0.5, cy + (pt.y - cy) * 0.5); };
+				draw_face(inset2(q[4]), inset2(q[5]), inset2(q[6]), inset2(q[7]), al_map_rgb(40, 70, 160), al_map_rgb(20, 20, 20), 0, 1);
+			}
 		}
 	};
 	// 第 2 面：電池座在方塊後面一點，先畫它再畫方塊；第 1 面：電池座疊在方塊上，方塊畫完再畫它
@@ -846,6 +999,9 @@ ViewManager::draw() {
 			if(it->enabled && m.overlap(it->area)) { hovered = &*it; break; }
 	for(const Hotspot &h : v->hotspots)
 		if(h.enabled) draw_hotspot(*v, h, &h == hovered);
+
+	// 雷射：畫在房間的東西上面（光束在牆前面，會擋住牆上的數字板）
+	draw_lasers(*v);
 
 	// 放大特寫：在場景中間的框裡把同一群組的熱點放大畫出來
 	if(popup) popup->draw(Rectangle(0, 0, W, H));

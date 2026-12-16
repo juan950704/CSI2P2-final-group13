@@ -9,9 +9,44 @@
 #include "View.h"
 #include "Inventory.h"
 #include "Closeup.h"
+#include "Item.h"
 
 struct ALLEGRO_FONT;
 struct ShelfBox; // 層架上的小箱子，定義在 ViewManager.cpp
+
+// 遊戲進度的旗標名稱（ViewManager::set_flag / flag），房間的畫面和特寫都會看這些旗標決定要畫什麼
+namespace GameFlag {
+	constexpr const char *battery1 = "battery1_in"; // 第一顆魔方（隔間一東北角）的電池座已經放了電池
+	constexpr const char *door12 = "door12_open";   // 隔間一、二之間的門已經打開
+	// 第二顆魔方（隔間二東南角）牆上的兩格電池座：左格、右格各放了電池（一次放一顆，先放左格）
+	constexpr const char *battery2_left = "battery2_left_in", *battery2_right = "battery2_right_in";
+}
+
+// 電池類的道具（兩顆電池的道具 id 不一樣，但對電池座的用法共通）：電池座判斷「是不是電池」都用這個
+namespace ItemId {
+	constexpr const char *battery = "battery", *battery2 = "battery2", *battery3 = "battery3";
+	inline bool is_battery(const std::string &id) { return id == battery || id == battery2 || id == battery3; }
+}
+
+/**
+ * @brief 雷射路徑上的一點（房間座標）：t = 深度（0 正面牆、1 畫面邊緣），u = 左右（0 左牆、1 右牆）。高度用 LaserPattern::h。
+ */
+struct LaserPoint { double t, u; };
+
+/**
+ * @brief 一種雷射的樣子（pattern）：每個視角各自寫好要畫的折線，不用計算鏡面反射。
+ * @details 機關的狀態改變時（例如鏡子轉了方向），雷射路徑不同就是另一個 pattern：
+ * 用 ViewManager::add_laser_pattern() 登記好，再用 set_laser() 開關（可以同時開好幾個，例如不同顏色）。
+ */
+struct LaserPattern
+{
+	ALLEGRO_COLOR color;   // 光束顏色
+	double h = 0;          // 光束高度（0 地板、1 天花板），一般是魔方雷射口的高度
+	double width = 22;     // 光束在正面牆上的粗細（像素），越靠近玩家畫得越粗
+	// 視角 id → 這個視角裡看得到的折線（可以有好幾段）
+	std::map<std::string, std::vector<std::vector<LaserPoint>>> paths;
+	void add_path(const std::string &view_id, const std::vector<LaserPoint> &pts) { paths[view_id].push_back(pts); }
+};
 
 /**
  * @brief 管理所有視角：目前在看哪個視角、處理點擊、畫出畫面。
@@ -19,6 +54,7 @@ struct ShelfBox; // 層架上的小箱子，定義在 ViewManager.cpp
  * 所有房間的視角內容寫在 RoomSetup.cpp 的 build_room_views()。
  * 畫面右側是右側欄：MENU 按鈕、遊戲時間、物品欄（inventory）：點一下道具＝拿在手上，再點同一個＝打開道具特寫，
  * 拿著道具點另一個道具＝組合，拿著道具點場景的熱點＝對它使用（Hotspot::on_use），按右鍵放下。
+ * 拿著道具點有特寫的熱點：先打開特寫，要在特寫裡再點一次才會使用（Closeup::on_use）；點到不能用的地方顯示 "Nothing happens."。
  * 按 F1 可以開關除錯模式：顯示所有熱點的框框和滑鼠座標，方便對照背景圖調整熱點位置。
  */
 class ViewManager
@@ -61,6 +97,22 @@ public:
 	void set_hotspot_enabled(const std::string &view_id, const std::string &hotspot_id, bool enabled);
 	// 可以撿的道具：點了之後放進道具籃，熱點消失（熱點 id 就是道具 id）
 	void add_pickup(const std::string &view_id, int x1, int y1, int x2, int y2, const std::string &item_id);
+	// 可以撿的道具（見 Item.h）：登記道具資料，並在它 place() 過的每個視角加上撿起來的熱點（熱點 id 就是道具 id）
+	void add_item(std::unique_ptr<PickupItem> item);
+	// 遊戲進度旗標（名稱見 GameFlag），重新開始遊戲（init）時全部清掉
+	void set_flag(const std::string &name, bool on = true) { if(on) flags.insert(name); else flags.erase(name); }
+	bool flag(const std::string &name) const { return flags.count(name) > 0; }
+	// 雷射：登記一種 pattern，再用 set_laser 打開／關掉（見 LaserPattern）
+	void add_laser_pattern(const std::string &id, const LaserPattern &pattern) { lasers[id] = pattern; }
+	void set_laser(const std::string &id, bool on);
+	bool laser_on(const std::string &id) const { return active_lasers.count(id) > 0; }
+	// 第一顆魔方雷射口（藍色面正中間）的位置（房間座標）：left = 在左邊的層架（朝東看）還是右邊（朝北看）
+	LaserPoint rubik_hole(bool left) const;
+	// 魔方某一面正中間的位置（房間座標，兩顆魔方的大小位置一樣）：left = 左邊層架還是右邊；front = 朝玩家的正面還是朝房間中間的內側面
+	LaserPoint rubik_face_center(bool left, bool front) const;
+	double rubik_hole_height() const;
+	// 房間裡的一個點投影到畫面：t = 深度（0 在正面牆、1 在畫面邊緣），u = 左右（0 左牆、1 右牆），h = 高度（0 地板、1 天花板）
+	Point room_point(double t, double u, double h) const;
 	// 道具特寫：返回時回到打開特寫前的視角（parent 在打開時才決定）
 	void add_item_closeup(const std::string &item_id, ALLEGRO_COLOR color);
 	// 畫面下方顯示一行提示文字，幾秒後消失
@@ -77,6 +129,12 @@ public:
 	Inventory inventory; // 工具區（道具籃）
 private:
 	void open_item_closeup(const std::string &item_id);
+	void click_inventory_slot(int i);       // 點物品欄第 i 個道具（拿起、打開特寫、組合）
+	std::vector<std::unique_ptr<PickupItem>> items; // add_item() 登記的道具
+	std::set<std::string> flags;                    // 遊戲進度旗標
+	std::map<std::string, LaserPattern> lasers;     // 登記的雷射 pattern
+	std::set<std::string> active_lasers;            // 目前打開的雷射
+	void draw_lasers(const View &v);
 	// 放大特寫的縮放：群組範圍的中心 (cx, cy) 和倍率 s；群組裡沒有熱點就回傳 false
 	bool hotspot_group_scale(const std::string &view_id, const std::string &group, const Rectangle &panel, double &cx, double &cy, double &s) const;
 	void draw_hotspot(const View &v, const Hotspot &h, bool is_hover, bool skip_text = false); // skip_text：不畫格子上的字（放大特寫自己畫）
@@ -85,8 +143,6 @@ private:
 	void draw_sidebar();
 	void draw_room_frame(const View &v, int W, int H);
 	void side_wall_span(double x, double &top, double &bottom) const;
-	// 房間裡的一個點投影到畫面：t = 深度（0 在正面牆、1 在畫面邊緣），u = 左右（0 左牆、1 右牆），h = 高度（0 地板、1 天花板）
-	Point room_point(double t, double u, double h) const;
 	// 層架上一個小箱子的 8 個角（畫面座標），a/b/高度的意思見 ViewManager.cpp 的 ShelfBox
 	void shelf_box_corners(bool left, const ShelfBox &box, Point out[8]) const;
 	void draw_shelf_items(bool left);
@@ -114,6 +170,8 @@ void draw_quad(const std::vector<float> &p, ALLEGRO_COLOR fill, ALLEGRO_COLOR ou
 void draw_face(const Point &p0, const Point &p1, const Point &p2, const Point &p3, ALLEGRO_COLOR fill, ALLEGRO_COLOR edge, int grid, float thickness = 2);
 // 單顆電池座正面的凹槽、上端彈簧、下端接點，畫在 (x1, y1) ~ (x2, y2) 這個正面裡（房間和特寫共用）
 void draw_battery_slot(double x1, double y1, double x2, double y2);
+// 放進電池座凹槽裡的電池（直立、正極朝上），範圍和 draw_battery_slot 一樣（房間和特寫共用）
+void draw_battery_in_slot(double x1, double y1, double x2, double y2);
 
 // 在 RoomSetup.cpp 裡定義所有房間的視角
 void build_room_views(ViewManager &VM);

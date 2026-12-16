@@ -62,9 +62,19 @@ RubikCloseup::draw_content() {
 	draw_face(g1, add(g1, oh), add(g2, oh), g2, al_map_rgb(50, 50, 55), black, 0, line);    // 右側面
 	draw_face(g0, g1, g2, g3, al_map_rgb(70, 70, 75), black, 0, line);                      // 正面
 	draw_battery_slot(g0.x, g0.y, g2.x, g2.y);
+	if(vm.flag(GameFlag::battery1)) draw_battery_in_slot(g0.x, g0.y, g2.x, g2.y);
+	holder_rect = Rectangle(g0.x, g0.y + oh.y, g2.x + oh.x, g2.y); // 點擊範圍：電池座（正面加上頂面、側面）
 
 	// 方塊：正面是發射雷射的藍色面（有雷射口），右側紅色
-	draw_cube(Point(x0, by - S), S, o, al_map_rgb(40, 90, 210), al_map_rgb(215, 40, 40), true, false);
+	const Point f0(x0, by - S);
+	draw_cube(f0, S, o, al_map_rgb(40, 90, 210), al_map_rgb(215, 40, 40), true, false);
+	// 放了電池：雷射口發出藍光
+	if(vm.flag(GameFlag::battery1)) {
+		const double hx = f0.x + S / 2, hy = f0.y + S / 2, r = S * 0.06;
+		al_draw_filled_circle(hx, hy, r * 1.9, al_map_rgba(90, 200, 245, 120));
+		al_draw_filled_circle(hx, hy, r * 1.1, al_map_rgb(91, 200, 245));
+		al_draw_filled_circle(hx, hy, r * 0.5, al_map_rgb(220, 245, 255));
+	}
 }
 
 void
@@ -130,10 +140,25 @@ Rubik2Closeup::draw_content() {
 	draw_face(g0, g1, g2, g3, al_map_rgb(70, 70, 75), black, 0, line);                      // 正面
 	draw_battery_slot(g0.x, g0.y, g0.x + hw / 2, g2.y);
 	draw_battery_slot(g0.x + hw / 2, g0.y, g2.x, g2.y);
+	if(vm.flag(GameFlag::battery2_left)) draw_battery_in_slot(g0.x, g0.y, g0.x + hw / 2, g2.y);
+	if(vm.flag(GameFlag::battery2_right)) draw_battery_in_slot(g0.x + hw / 2, g0.y, g2.x, g2.y);
+	holder_rect = Rectangle(g0.x, g0.y + oh.y, g2.x + oh.x, g2.y); // 點擊範圍：整個電池座（兩格一起）
 
 	// 魔方：正面紅色、右側綠色，兩面都有雷射口
 	const Point f0(x0, by - S);
 	draw_cube(f0, S, o, al_map_rgb(215, 40, 40), al_map_rgb(40, 170, 70), true, true);
+	// 兩格都放了電池：紅色、綠色雷射口發光
+	if(vm.flag(GameFlag::battery2_left) && vm.flag(GameFlag::battery2_right)) {
+		const double r = S * 0.06;
+		const double hx = f0.x + S / 2, hy = f0.y + S / 2;
+		al_draw_filled_circle(hx, hy, r * 1.9, al_map_rgba(255, 80, 80, 120));
+		al_draw_filled_circle(hx, hy, r * 1.1, al_map_rgb(255, 40, 40));
+		al_draw_filled_circle(hx, hy, r * 0.5, al_map_rgb(255, 220, 220));
+		const double sx = f0.x + S + o.x / 2, sy = f0.y + S / 2 + o.y / 2, squash = std::max(0.3, o.x / S * 1.6);
+		al_draw_filled_ellipse(sx, sy, r * 1.9 * squash, r * 1.9, al_map_rgba(90, 230, 120, 120));
+		al_draw_filled_ellipse(sx, sy, r * 1.1 * squash, r * 1.1, al_map_rgb(60, 220, 100));
+		al_draw_filled_ellipse(sx, sy, r * 0.5 * squash, r * 0.5, al_map_rgb(220, 255, 230));
+	}
 
 	// 電線：從電池座底部中間往下垂，接到魔方頂面靠左後的角
 	const Point start((g2.x + g3.x) / 2, gby), end = add(f0, Point(o.x * 0.35, o.y * 0.35));

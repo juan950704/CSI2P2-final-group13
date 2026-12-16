@@ -2,6 +2,7 @@
 #define CLOSEUP_H_INCLUDED
 
 #include <string>
+#include <functional>
 #include "../shapes/Rectangle.h"
 #include "../shapes/Point.h"
 #include <allegro5/color.h>
@@ -25,6 +26,9 @@ public:
 	virtual void on_open() {}
 	// 在場景裡點擊時呼叫，m 是滑鼠位置；回傳 true 表示關掉特寫。預設：點任何地方都關掉
 	virtual bool on_click(const Point &m) { (void)m; return true; }
+	// 手上拿著道具 item_id 點特寫框裡面時呼叫（框外面還是走 on_click）；回傳 true 表示道具用掉了（會放下），
+	// false 會顯示 "Nothing happens."。預設：這個特寫不能用道具
+	virtual bool on_use(const Point &m, const std::string &item_id) { (void)m; (void)item_id; return false; }
 	// 畫整個特寫：先算框的位置，再畫框、畫內容（子類別通常不用改這個）
 	void draw(const Rectangle &scene);
 	// 框在畫面上的範圍（draw() 時算好）
@@ -80,8 +84,19 @@ protected:
  */
 class RubikCloseup : public CubeCloseup
 {
+public:
+	// use_on_holder：拿著道具點特寫裡的電池座時呼叫（參數是道具 id），回傳 true 表示道具用掉了；遊戲邏輯寫在 RoomSetup.cpp
+	RubikCloseup(ViewManager &vm, std::function<bool(const std::string &)> use_on_holder)
+		: vm(vm), use_on_holder(use_on_holder) {}
+	bool on_use(const Point &m, const std::string &item_id) override {
+		return m.overlap(holder_rect) && use_on_holder && use_on_holder(item_id);
+	}
 protected:
 	void draw_content() override;
+private:
+	ViewManager &vm;
+	std::function<bool(const std::string &)> use_on_holder;
+	Rectangle holder_rect; // 特寫裡電池座正面的範圍（draw_content 時算好）
 };
 
 /**
@@ -91,8 +106,19 @@ protected:
  */
 class Rubik2Closeup : public CubeCloseup
 {
+public:
+	// use_on_holder：拿著道具點特寫裡的兩格電池座時呼叫（參數是道具 id），回傳 true 表示道具用掉了；遊戲邏輯寫在 RoomSetup.cpp
+	Rubik2Closeup(ViewManager &vm, std::function<bool(const std::string &)> use_on_holder)
+		: vm(vm), use_on_holder(use_on_holder) {}
+	bool on_use(const Point &m, const std::string &item_id) override {
+		return m.overlap(holder_rect) && use_on_holder && use_on_holder(item_id);
+	}
 protected:
 	void draw_content() override;
+private:
+	ViewManager &vm;
+	std::function<bool(const std::string &)> use_on_holder;
+	Rectangle holder_rect;
 };
 
 #endif
