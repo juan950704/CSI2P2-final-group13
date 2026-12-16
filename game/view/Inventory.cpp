@@ -133,6 +133,8 @@ draw_item_icon(const ItemInfo &info, const Rectangle &r) {
 		ALLEGRO_BITMAP *bmp = ImageCenter::get_instance()->get(info.image_path);
 		al_draw_scaled_bitmap(bmp, 0, 0, al_get_bitmap_width(bmp), al_get_bitmap_height(bmp),
 			r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1, 0);
+	} else if(info.icon) {
+		info.icon(r);
 	} else {
 		// 還沒有圖：畫色塊和名稱
 		al_draw_filled_rounded_rectangle(r.x1 + 4, r.y1 + 4, r.x2 - 4, r.y2 - 4, 6, 6, info.color);

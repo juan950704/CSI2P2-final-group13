@@ -19,6 +19,8 @@ struct ItemInfo
 	std::string image_path;    // 道具籃格子裡的圖示，空字串就畫佔位用的色塊 + 名稱
 	ALLEGRO_COLOR color;       // 沒有圖示時色塊的顏色
 	std::string closeup;       // 道具特寫的 view id，空字串表示這個道具沒有特寫
+	// 沒有圖示時，可以用這個函式自己畫圖示（參數是格子的範圍）；沒設定就畫色塊 + 名稱
+	std::function<void(const Rectangle &r)> icon;
 };
 
 /**

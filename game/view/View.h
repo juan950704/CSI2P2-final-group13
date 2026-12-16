@@ -33,7 +33,9 @@ struct Hotspot
 	// HotspotGroupCloseup 也用這個名稱當群組：同一個視角裡 zoom 一樣的熱點會一起被放大（例如數字板的 "magic"）。
 	// 設了之後 on_click 和 target 不會觸發
 	std::string zoom;
-	bool invisible = false;           // true：熱點本身不畫任何東西（外觀已經由房間畫好，例如層架上的魔術方塊），只有滑鼠移上去或除錯模式才畫框
+	// 有設定的話，熱點改成用這個函式自己畫（參數是 area），例如冷氣機、泰迪熊這種不是方塊的東西；滑鼠移上去一樣會畫框
+	std::function<void(const Rectangle &area)> painter;
+	bool invisible = false;         // true：熱點本身不畫任何東西（外觀已經由房間畫好，例如層架上的魔術方塊），只有滑鼠移上去或除錯模式才畫框
 	bool enabled = true;              // false：不畫也不能點（例如道具撿走之後）
 	// 手上拿著道具點這個熱點時呼叫，參數是道具 id；回傳 true 表示有用（道具會放下），false 會顯示 "Nothing happens."
 	// 沒設定的話，拿著道具點擊就跟平常一樣
@@ -67,6 +69,9 @@ struct View
 	// 第二顆魔方的電池座（兩格）掛在隔間二的東牆上、靠東南角：朝東看在正面牆右邊，朝南看在左側牆上
 	bool wall_holder_front_right = false;
 	bool wall_holder_side_left = false;
+	// 層架最下層放著一個紅色 USB（使用者 2026-12-16 要求，隔間一東北角的層架，第 1、2 面都看得到）
+	bool usb_left = false;
+	bool usb_right = false;
 	std::vector<Hotspot> hotspots;
 };
 

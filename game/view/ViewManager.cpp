@@ -318,6 +318,17 @@ static const ShelfBox rubik_box = {0.12, 0.62, 0.3, 0.8, 3, 0.07, 0};
 //   左邊層架（第 2 面朝東看）：在魔術方塊旁邊、貼著側牆的直立小盒子
 static const ShelfBox holder_on_cube = {0.27, 0.47, 0.42, 0.68, 3, 0.03, 0.07};
 static const ShelfBox holder_beside = {0.72, 0.92, 0.5, 0.72, 3, 0.085, 0};
+// 層架最下層的紅色 USB：紅色的頭（cap）+ 銀色的接頭（plug），接頭朝北牆。
+// 同一個 USB 在兩個視角看起來要轉 90 度（使用者 2026-12-16 要求）：
+//   右邊層架（第 1 面朝北看）：接頭朝正面牆（遠離玩家），看到的是 USB 的頭那一端
+//   左邊層架（第 2 面朝東看）：北牆是左邊的側牆，USB 橫躺、接頭朝側牆，看到的是 USB 的長邊
+// 換算：左邊層架的 a = 1 - 右邊層架的 b，b = 1 - 右邊層架的 a
+static const ShelfBox usb_cap_box_right = {0.33, 0.59, 0.48, 0.68, 0, 0.014, 0};
+static const ShelfBox usb_plug_box_right = {0.35, 0.57, 0.30, 0.48, 0, 0.013, 0};
+static const ShelfBox usb_cap_box_left = {0.32, 0.52, 0.41, 0.67, 0, 0.014, 0};
+static const ShelfBox usb_plug_box_left = {0.52, 0.70, 0.43, 0.65, 0, 0.013, 0};
+static const ShelfBox &usb_cap_box(bool left) { return left ? usb_cap_box_left : usb_cap_box_right; }
+static const ShelfBox &usb_plug_box(bool left) { return left ? usb_plug_box_left : usb_plug_box_right; }
 static const ShelfBox &
 holder_box_for(bool left) {
 	return left ? holder_beside : holder_on_cube;
@@ -420,6 +431,16 @@ ViewManager::rubik_area(bool left) const {
 }
 
 Rectangle
+ViewManager::shelf_usb_area(bool left) const {
+	Point p[16];
+	shelf_box_corners(left, usb_cap_box(left), p);
+	shelf_box_corners(left, usb_plug_box(left), p + 8);
+	Rectangle a = bounds_of(p), b = bounds_of(p + 8);
+	// 東西很小，點擊範圍往外多留幾像素比較好點
+	return Rectangle(std::min(a.x1, b.x1) - 6, std::min(a.y1, b.y1) - 6, std::max(a.x2, b.x2) + 6, std::max(a.y2, b.y2) + 6);
+}
+
+Rectangle
 ViewManager::battery_holder_area(bool left) const {
 	Point p[8];
 	shelf_box_corners(left, holder_box_for(left), p);
@@ -469,16 +490,39 @@ draw_battery_slot(double fx1, double fy1, double fx2, double fy2) {
 }
 
 /**
- * @brief 畫層架上的魔術方塊和電池座（只有 View::rubik_left / rubik_right 有設的那邊）。
+ * @brief 畫層架上的東西：最下層的 USB（View::usb_left / usb_right），魔術方塊和電池座（View::rubik_left / rubik_right 有設的那邊）。
  * @details 只畫看得到的三個面：頂面、朝玩家的正面、朝房間中間的內側面。
  */
 void
 ViewManager::draw_shelf_items(bool left) {
 	const View *v = get_view(current);
-	const int cube_id = left ? v->rubik_left : v->rubik_right; // 1 或 2，0 表示這邊沒有魔方
-	if(cube_id == 0) return;
 	const ALLEGRO_COLOR black = al_map_rgb(20, 20, 20);
 	Point p[8];
+	// 最下層的紅色 USB（照使用者給的圖：紅色的頭 + 銀色的接頭，接頭頂面有兩個方孔），平放、接頭朝牆
+	if(left ? v->usb_left : v->usb_right) {
+		// 比例照使用者的圖：頭短、只比接頭厚一點點，接頭不長但要夠厚（使用者說頭太大太厚、金屬太薄；接頭要加厚不是加長）
+		const ShelfBox &cap = usb_cap_box(left), &plug = usb_plug_box(left);
+		Point q[8];
+		shelf_box_corners(left, plug, q);
+		draw_face(q[7], q[6], q[5], q[4], al_map_rgb(205, 205, 210), al_map_rgb(70, 70, 75), 1);
+		draw_face(q[7], q[6], q[2], q[3], al_map_rgb(165, 165, 170), al_map_rgb(70, 70, 75), 1);
+		draw_face(q[4], q[7], q[3], q[0], al_map_rgb(140, 140, 145), al_map_rgb(70, 70, 75), 1);
+		// 接頭頂面的兩個方孔
+		for(int k = 0; k < 2; ++k) {
+			const double s1 = 0.2 + k * 0.4, s2 = s1 + 0.2;
+			auto lerp = [&](const Point &a, const Point &b, double t) { return Point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t); };
+			// 兩個方孔沿著接頭的寬排開：右邊層架接頭的寬是左右方向（q4 -> q5），左邊層架橫躺，寬是前後方向（q4 -> q7）
+			const Point &w0 = q[4], &w1 = left ? q[7] : q[5], &l0 = left ? q[5] : q[7], &l1 = q[6];
+			const Point a0 = lerp(w0, w1, s1), a1 = lerp(w0, w1, s2), b0 = lerp(l0, l1, s1), b1 = lerp(l0, l1, s2);
+			draw_face(lerp(a0, b0, 0.3), lerp(a1, b1, 0.3), lerp(a1, b1, 0.7), lerp(a0, b0, 0.7), al_map_rgb(60, 60, 65), al_map_rgb(60, 60, 65), 0);
+		}
+		shelf_box_corners(left, cap, q);
+		draw_face(q[7], q[6], q[5], q[4], al_map_rgb(235, 50, 55), al_map_rgb(120, 20, 25), 1);
+		draw_face(q[7], q[6], q[2], q[3], al_map_rgb(200, 30, 40), al_map_rgb(120, 20, 25), 1);
+		draw_face(q[4], q[7], q[3], q[0], al_map_rgb(170, 25, 35), al_map_rgb(120, 20, 25), 1);
+	}
+	const int cube_id = left ? v->rubik_left : v->rubik_right; // 1 或 2，0 表示這邊沒有魔方
+	if(cube_id == 0) return;
 	// 電池座：深灰色的小盒子，放一顆電池。第 1 面疊在方塊頂上（凹槽在頂面），第 2 面在方塊旁邊（凹槽在正面）
 	auto draw_holder = [&]() {
 		Point q[8];
@@ -846,6 +890,12 @@ ViewManager::draw_hotspot(const View &view, const Hotspot &h, bool is_hover, boo
 			al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, is_hover ? al_map_rgb(230, 140, 0) : al_map_rgb(120, 120, 120), is_hover ? 3 : 1);
 		return;
 	}
+	if(h.painter) {
+		h.painter(a);
+		if(is_hover || debug_mode)
+			al_draw_rectangle(a.x1, a.y1, a.x2, a.y2, is_hover ? al_map_rgb(230, 140, 0) : al_map_rgb(120, 120, 120), is_hover ? 3 : 1);
+		return;
+	}
 	// 有顏色的熱點（例如門）：填色 + 外框。鏡子色的門用和鏡子一樣的外框，其他顏色用同色系深一點的外框
 	ALLEGRO_COLOR edge = al_map_rgb(150, 190, 190);
 	if(h.has_color) {
@@ -925,11 +975,12 @@ ViewManager::open_popup(const std::string &id) {
  * 移到框的正中間，用跟平常一樣的 draw_hotspot() 畫，所以外觀跟房間裡的一模一樣，只是變大。
  * 格子上的字另外用大字型直接畫，避免把小字放大後變糊。
  */
-void
-ViewManager::draw_hotspot_group(const std::string &view_id, const std::string &zoom_group, const Rectangle &panel) {
-	const View *vp = get_view(view_id);
-	GAME_ASSERT(vp != nullptr, "view not found: %s", view_id.c_str());
-	const View &v = *vp;
+bool
+ViewManager::hotspot_group_scale(const std::string &view_id, const std::string &zoom_group, const Rectangle &panel,
+	double &cx, double &cy, double &s) const {
+	auto vit = views.find(view_id);
+	GAME_ASSERT(vit != views.end(), "view not found: %s", view_id.c_str());
+	const View &v = vit->second;
 	// 群組的範圍
 	bool found = false;
 	double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
@@ -940,13 +991,31 @@ ViewManager::draw_hotspot_group(const std::string &view_id, const std::string &z
 		if(!found) { x1 = a1; y1 = b1; x2 = a2; y2 = b2; found = true; }
 		else { x1 = std::min(x1, a1); y1 = std::min(y1, b1); x2 = std::max(x2, a2); y2 = std::max(y2, b2); }
 	}
-	if(!found) return;
-	const double px1 = panel.x1, py1 = panel.y1, px2 = panel.x2, py2 = panel.y2;
-	const double pw = px2 - px1, ph = py2 - py1;
+	if(!found) return false;
+	const double pw = panel.x2 - panel.x1, ph = panel.y2 - panel.y1;
 	// 縮放：群組範圍放進框裡，上下左右各留一點空白
 	const double pad = 30;
-	const double s = std::min((pw - 2 * pad) / (x2 - x1), (ph - 2 * pad) / (y2 - y1));
-	const double cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, pcx = (px1 + px2) / 2, pcy = (py1 + py2) / 2;
+	s = std::min((pw - 2 * pad) / (x2 - x1), (ph - 2 * pad) / (y2 - y1));
+	cx = (x1 + x2) / 2; cy = (y1 + y2) / 2;
+	return true;
+}
+
+Point
+ViewManager::hotspot_group_to_scene(const std::string &view_id, const std::string &zoom_group, const Rectangle &panel, const Point &m) const {
+	double cx, cy, s;
+	if(!hotspot_group_scale(view_id, zoom_group, panel, cx, cy, s)) return Point(-1, -1);
+	const double pcx = (panel.x1 + panel.x2) / 2, pcy = (panel.y1 + panel.y2) / 2;
+	return Point(cx + (m.x - pcx) / s, cy + (m.y - pcy) / s);
+}
+
+void
+ViewManager::draw_hotspot_group(const std::string &view_id, const std::string &zoom_group, const Rectangle &panel) {
+	const View *vp = get_view(view_id);
+	GAME_ASSERT(vp != nullptr, "view not found: %s", view_id.c_str());
+	const View &v = *vp;
+	double cx, cy, s;
+	if(!hotspot_group_scale(view_id, zoom_group, panel, cx, cy, s)) return;
+	const double pcx = (panel.x1 + panel.x2) / 2, pcy = (panel.y1 + panel.y2) / 2;
 	ALLEGRO_TRANSFORM T, old;
 	al_copy_transform(&old, al_get_current_transform());
 	al_identity_transform(&T);

@@ -45,6 +45,8 @@ public:
 	// 層架上魔術方塊、電池座在畫面上的範圍（當熱點的範圍用），left：在左邊還是右邊的層架
 	Rectangle rubik_area(bool left) const;
 	Rectangle battery_holder_area(bool left) const;
+	// 層架最下層紅色 USB 在畫面上的範圍（撿起來的熱點用），left：在左邊還是右邊的層架
+	Rectangle shelf_usb_area(bool left) const;
 	// 第二顆魔方的牆上電池座在畫面上的範圍：on_front = true 是掛在正面牆右邊（朝東看），false 是在左側牆上（朝南看）
 	Rectangle wall_holder_area(bool on_front) const;
 	// 正面牆上的門的範圍：x 從 x1 到 x2，下緣貼地板，高度是牆高的 2/3（不碰天花板）
@@ -69,10 +71,14 @@ public:
 	void close_popup() { popup = nullptr; }
 	// 把 view_id 視角裡 zoom == group 的熱點放大畫進 panel 框裡（HotspotGroupCloseup 用）
 	void draw_hotspot_group(const std::string &view_id, const std::string &group, const Rectangle &panel);
+	// 放大特寫裡的一點（畫面座標）換回房間視角裡的座標，用來判斷點到放大圖裡的哪個東西
+	Point hotspot_group_to_scene(const std::string &view_id, const std::string &group, const Rectangle &panel, const Point &m) const;
 
 	Inventory inventory; // 工具區（道具籃）
 private:
 	void open_item_closeup(const std::string &item_id);
+	// 放大特寫的縮放：群組範圍的中心 (cx, cy) 和倍率 s；群組裡沒有熱點就回傳 false
+	bool hotspot_group_scale(const std::string &view_id, const std::string &group, const Rectangle &panel, double &cx, double &cy, double &s) const;
 	void draw_hotspot(const View &v, const Hotspot &h, bool is_hover, bool skip_text = false); // skip_text：不畫格子上的字（放大特寫自己畫）
 	std::map<std::string, std::unique_ptr<Closeup>> popups; // 所有登記的跳出式特寫
 	Closeup *popup = nullptr; // 目前打開的特寫，nullptr 表示沒有打開
