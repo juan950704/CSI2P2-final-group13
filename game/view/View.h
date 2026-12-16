@@ -72,6 +72,9 @@ struct View
 	// 層架最下層放著一個紅色 USB（使用者 2026-12-16 要求，隔間一東北角的層架，第 1、2 面都看得到）
 	bool usb_left = false;
 	bool usb_right = false;
+	// 層架下面數來第二層放著數字鍵盤（有一條線），隔間二東南角的層架（第 6、7 面都看得到），撿走就不畫（使用者 2026-12-16 要求）
+	bool keypad_left = false;
+	bool keypad_right = false;
 	std::vector<Hotspot> hotspots;
 };
 

@@ -185,6 +185,11 @@ ViewManager::add_item_closeup(const std::string &item_id, ALLEGRO_COLOR color) {
 
 void
 ViewManager::open_item_closeup(const std::string &item_id) {
+	// 有登記同名的跳出式特寫（add_popup 用道具 id 當名字）就打開它
+	if(popups.count(item_id)) {
+		open_popup(item_id);
+		return;
+	}
 	const ItemInfo *info = inventory.get_info(item_id);
 	if(info->closeup.empty()) {
 		show_message(info->name);
@@ -371,6 +376,8 @@ static const ShelfBox usb_cap_box_right = {0.33, 0.59, 0.48, 0.68, 0, 0.014, 0};
 static const ShelfBox usb_plug_box_right = {0.35, 0.57, 0.30, 0.48, 0, 0.013, 0};
 static const ShelfBox usb_cap_box_left = {0.32, 0.52, 0.41, 0.67, 0, 0.014, 0};
 static const ShelfBox usb_plug_box_left = {0.52, 0.70, 0.43, 0.65, 0, 0.013, 0};
+// 數字鍵盤：平放在層架下面數來第二層（level 1），黑色扁盒子（使用者 2026-12-16 要求）
+static const ShelfBox keypad_box = {0.18, 0.58, 0.38, 0.88, 1, 0.012, 0};
 static const ShelfBox &usb_cap_box(bool left) { return left ? usb_cap_box_left : usb_cap_box_right; }
 static const ShelfBox &usb_plug_box(bool left) { return left ? usb_plug_box_left : usb_plug_box_right; }
 static const ShelfBox &
@@ -568,6 +575,16 @@ ViewManager::shelf_usb_area(bool left) const {
 }
 
 Rectangle
+ViewManager::shelf_keypad_area(bool left) const {
+	Point p[8];
+	shelf_box_corners(left, keypad_box, p);
+	const Rectangle a = bounds_of(p);
+	// 線往後、往側牆那邊拖出去，範圍往外多留一點
+	const Point c = room_point(0.12 * corner_d, left ? corner_w * 0.1 : 1 - corner_w * 0.1, shelf_board_height(1));
+	return Rectangle(std::min(a.x1, c.x) - 6, std::min(a.y1, c.y) - 6, std::max(a.x2, c.x) + 6, std::max(a.y2, c.y) + 6);
+}
+
+Rectangle
 ViewManager::battery_holder_area(bool left) const {
 	Point p[8];
 	shelf_box_corners(left, holder_box_for(left), p);
@@ -666,6 +683,32 @@ ViewManager::draw_shelf_items(bool left) {
 		draw_face(q[7], q[6], q[5], q[4], al_map_rgb(235, 50, 55), al_map_rgb(120, 20, 25), 1);
 		draw_face(q[7], q[6], q[2], q[3], al_map_rgb(200, 30, 40), al_map_rgb(120, 20, 25), 1);
 		draw_face(q[4], q[7], q[3], q[0], al_map_rgb(170, 25, 35), al_map_rgb(120, 20, 25), 1);
+	}
+	// 下面數來第二層的數字鍵盤（使用者 2026-12-16 要求）：黑色扁盒子，頂面 4 x 5 個灰色按鍵，後面拖一條黑色的線
+	if(left ? v->keypad_left : v->keypad_right) {
+		const double u_in = left ? corner_w : 1 - corner_w, u_out = left ? 0 : 1, hb = shelf_board_height(1) + 0.001;
+		auto board_pt = [&](double a, double b) { return room_point(b * corner_d, u_in + (u_out - u_in) * a, hb); };
+		// 線：從鍵盤後緣中間往後，繞到靠側牆那邊再往前一點，最後一個灰色的接頭
+		const double ca = (keypad_box.a1 + keypad_box.a2) / 2;
+		const Point cable[5] = {board_pt(ca, keypad_box.b1), board_pt(ca, 0.18), board_pt(0.78, 0.12), board_pt(0.88, 0.3), board_pt(0.86, 0.5)};
+		for(int i = 0; i < 4; ++i) al_draw_line(cable[i].x, cable[i].y, cable[i + 1].x, cable[i + 1].y, al_map_rgb(15, 15, 15), 2.5f);
+		al_draw_filled_circle(cable[4].x, cable[4].y, 3, al_map_rgb(150, 150, 155));
+		Point q[8];
+		shelf_box_corners(left, keypad_box, q);
+		draw_face(q[7], q[6], q[5], q[4], al_map_rgb(25, 25, 28), black, 1);
+		draw_face(q[7], q[6], q[2], q[3], al_map_rgb(15, 15, 18), black, 0);
+		draw_face(q[4], q[7], q[3], q[0], al_map_rgb(15, 15, 18), black, 0);
+		// 頂面的按鍵：q4 後緣內側、q5 後緣外側、q6 前緣外側、q7 前緣內側，用雙線性內插排 4 欄 x 5 列
+		auto top = [&](double x, double y) {
+			const Point a(q[4].x + (q[5].x - q[4].x) * x, q[4].y + (q[5].y - q[4].y) * x);
+			const Point b(q[7].x + (q[6].x - q[7].x) * x, q[7].y + (q[6].y - q[7].y) * x);
+			return Point(a.x + (b.x - a.x) * y, a.y + (b.y - a.y) * y);
+		};
+		for(int r = 0; r < 5; ++r)
+			for(int c = 0; c < 4; ++c) {
+				const double x1 = 0.1 + c * 0.21, x2 = x1 + 0.15, y1 = 0.22 + r * 0.155, y2 = y1 + 0.11;
+				draw_face(top(x1, y1), top(x2, y1), top(x2, y2), top(x1, y2), al_map_rgb(85, 85, 90), al_map_rgb(85, 85, 90), 0);
+			}
 	}
 	const int cube_id = left ? v->rubik_left : v->rubik_right; // 1 或 2，0 表示這邊沒有魔方
 	if(cube_id == 0) return;

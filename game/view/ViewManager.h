@@ -18,6 +18,9 @@ struct ShelfBox; // 層架上的小箱子，定義在 ViewManager.cpp
 namespace GameFlag {
 	constexpr const char *battery1 = "battery1_in"; // 第一顆魔方（隔間一東北角）的電池座已經放了電池
 	constexpr const char *door12 = "door12_open";   // 隔間一、二之間的門已經打開
+	constexpr const char *door12_unlocked = "door12_unlocked"; // 隔間門（第 3 面）的鎖已經用鑰匙打開
+	constexpr const char *poster_peeled = "door_poster_peeled"; // 隔間門背面的三原色海報已經撕下來
+	constexpr const char *computer_on = "computer_on"; // 數字鍵盤輸入 634 + Enter，電腦打開
 	// 第二顆魔方（隔間二東南角）牆上的兩格電池座：左格、右格各放了電池（一次放一顆，先放左格）
 	constexpr const char *battery2_left = "battery2_left_in", *battery2_right = "battery2_right_in";
 }
@@ -26,6 +29,10 @@ namespace GameFlag {
 namespace ItemId {
 	constexpr const char *battery = "battery", *battery2 = "battery2", *battery3 = "battery3";
 	inline bool is_battery(const std::string &id) { return id == battery || id == battery2 || id == battery3; }
+	constexpr const char *door_key = "door_key"; // 隔間門（第 3 面）的鑰匙
+	constexpr const char *color_poster = "color_poster";
+	constexpr const char *keypad = "keypad_item"; // 數字鍵盤（隔間二東南角層架下面數來第二層，撿起來插到電腦上）
+	constexpr const char *element_card = "element_card"; // 綠色抽屜裡的卡片（6 火、4 水、3 風） // 隔間門背面撕下來的三原色海報
 }
 
 /**
@@ -83,6 +90,7 @@ public:
 	Rectangle battery_holder_area(bool left) const;
 	// 層架最下層紅色 USB 在畫面上的範圍（撿起來的熱點用），left：在左邊還是右邊的層架
 	Rectangle shelf_usb_area(bool left) const;
+	Rectangle shelf_keypad_area(bool left) const; // 層架下面數來第二層的數字鍵盤（含線）的點擊範圍
 	// 第二顆魔方的牆上電池座在畫面上的範圍：on_front = true 是掛在正面牆右邊（朝東看），false 是在左側牆上（朝南看）
 	Rectangle wall_holder_area(bool on_front) const;
 	// 正面牆上的門的範圍：x 從 x1 到 x2，下緣貼地板，高度是牆高的 2/3（不碰天花板）
