@@ -535,6 +535,13 @@ draw_box_scaled(const Rectangle &a, float k, bool display) {
  * 頂面由左到右三顆燈：藍、紅、綠（還沒亮）。正面和左側面各一個黑色的孔（右側面沒有），
  * 孔的高度都對齊紅色雷射高度線（= 正面的中心高度），左右都在那一面的中間（使用者 2026-12-17 要求）
  */
+static bool laser_box_open = false;  // 三顆燈都亮了，雷射箱打開（proposal 關卡五：機關二打開拿到感應磁扣）
+static bool key_card_taken = false;  // 箱子裡的卡片拿走了沒
+
+// 卡片（使用者 2026-12-17 草圖 IMG_0208，取代原本的感應磁扣）：橫的白卡，正面紅 N、藍 o、綠 . 再一團黑色，
+// 背面上緣一條黑色磁條、中間灰色的 15。r 是卡片外框，back = true 畫背面。定義在 draw_scaled_text 後面
+static void draw_key_card(const Rectangle &r, bool back);
+
 static bool laser_box_lit[3] = {false, false, false}; // 雷射箱頂面藍、紅、綠三顆燈亮了沒（藍色：三角鏡貼上、雷射換成 blue_2 時亮，使用者 2026-12-17）
 static void
 draw_laser_box(const Rectangle &a) {
@@ -580,6 +587,27 @@ draw_laser_box(const Rectangle &a) {
 		al_draw_line(lx - lr * 0.4f, ly - lh + 1, lx - lr * 0.4f, ly - 4, al_map_rgba(220, 220, 220, 200), 1.5f); // 反光
 		al_draw_rectangle(lx - lr - 2, ly - 2, lx + lr + 2, ly + 2, edge, 1);
 	}
+	if(!laser_box_open) return;
+	// 打開了：正面那片門以下緣為軸往前翻下來，裡面是深色的空間，放著一張卡片
+	const float h = y2 - y1, in = 4;
+	al_draw_filled_rectangle(x1 + in, y1 + in, x2 - in, y2, al_map_rgb(28, 30, 34));
+	draw_quad({x1 + in, y1 + in, x2 - in, y1 + in, x2 - in - 6, y1 + in + 6, x1 + in + 6, y1 + in + 6}, al_map_rgb(45, 48, 54), edge, 0); // 裡面的頂
+	draw_quad({x1 + in + 6, y2 - 8, x2 - in - 6, y2 - 8, x2 - in, y2, x1 + in, y2}, al_map_rgb(60, 63, 70), edge, 0);             // 裡面的底
+	if(!key_card_taken) {
+		// 卡片正面朝外、平放在箱子底的左邊（不被從正面射進來的藍光擋住）
+		const float cw = w * 0.36f, ch = cw / 1.6f, cxl = x1 + in + 3;
+		draw_key_card(Rectangle(cxl, y2 - 3 - ch, cxl + cw, y2 - 3), false);
+	}
+	const float dh = h * 0.3f; // 翻下來的門（靠近玩家，所以往左右各寬一點）
+	draw_quad({x1, y2, x2, y2, x2 + 3, y2 + dh, x1 - 3, y2 + dh}, al_map_rgb(118, 123, 131), edge, 2);
+}
+
+// 三顆燈都亮了而且還沒開：雷射箱打開（proposal 關卡五）。在每個會讓燈亮的地方、顯示完自己的訊息之後呼叫
+static void
+check_laser_box(ViewManager &VM) {
+	if(laser_box_open || !laser_box_lit[0] || !laser_box_lit[1] || !laser_box_lit[2]) return;
+	laser_box_open = true;
+	VM.show_message("All three lamps lit up. The laser box opened!");
 }
 static void draw_box_digits(const Rectangle &a) { draw_box_scaled(a, 1, true); } // 第 5 面的箱子（有電子數字）
 
@@ -624,8 +652,12 @@ draw_pad7(const Rectangle &sq) {
 	const float lx = cx - W / 2, rx = cx + W / 2;
 	auto y = [ty, H](float n) { return ty + H * n / 42; };
 	const ALLEGRO_COLOR edge = al_map_rgb(4, 36, 51), face = al_map_rgb(202, 238, 251);
-	draw_quad({lx, y(7), rx, y(0), rx, y(42), lx, y(35)}, face, edge, 1.5f);
-	al_draw_line(lx, y(8), rx, y(8), al_map_rgb(21, 96, 130), 1.2f); // 頂面的前緣
+	// 使用者 2026-12-17 指正角度錯了：綠光從左邊（東）射過來、要往玩家這邊（北）反射，鏡面要朝左前方，
+	// 所以左邊貼著牆（遠，比較高）、右邊靠玩家（近，比較低）：把示意圖左右翻過來
+	draw_quad({lx, y(0), rx, y(7), rx, y(42), lx, y(35)}, face, edge, 1.5f);
+	al_draw_line(lx, y(0), rx, y(0), edge, 1.2f);                     // 頂面貼牆那條邊
+	al_draw_filled_triangle(lx, y(0), rx, y(0), rx, y(7), al_map_rgb(150, 190, 205)); // 頂面的細三角形
+	al_draw_line(rx, y(0), rx, y(7), al_map_rgb(21, 96, 130), 1.2f);
 	// 反光：和第 1 面門背面那顆一樣（距左邊 22% 的一條白線，粗 2.5，上下各留 4），畫在頂面以下的正面上
 	const float gx = lx + W * 0.22f;
 	al_draw_line(gx, y(8) + 4, gx, y(35 + 7 * 0.22f) - 4, al_map_rgba(255, 255, 255, 220), 2.5f);
@@ -883,6 +915,26 @@ draw_scaled_text(float x, float y, float h, ALLEGRO_COLOR color, const char *tex
 }
 
 static void
+draw_key_card(const Rectangle &r, bool back) {
+	const float w = r.x2 - r.x1, h = r.y2 - r.y1, rad = std::min(w, h) * 0.08f;
+	al_draw_filled_rounded_rectangle(r.x1, r.y1, r.x2, r.y2, rad, rad, al_map_rgb(200, 200, 205)); // 和第一關魔方陣同色的灰（使用者 2026-12-17）
+	if(back) {
+		al_draw_filled_rectangle(r.x1, r.y1 + h * 0.12f, r.x2, r.y1 + h * 0.3f, al_map_rgb(30, 30, 32)); // 磁條
+		draw_scaled_text(r.x1 + w * 0.5f, r.y1 + h * 0.64f, h * 0.42f, al_map_rgb(25, 25, 25), "15"); // 黑字
+	} else {
+		const float ty = r.y1 + h * 0.5f, th = h * 0.5f;
+		draw_scaled_text(r.x1 + w * 0.17f, ty, th, al_map_rgb(225, 70, 60), "N");
+		draw_scaled_text(r.x1 + w * 0.34f, ty, th, al_map_rgb(95, 165, 245), "o");
+		draw_scaled_text(r.x1 + w * 0.46f, ty, th, al_map_rgb(45, 115, 40), ".");
+		// 一團黑色：幾個圓疊成不規則的形狀
+		const float bx = r.x1 + w * 0.72f, by = r.y1 + h * 0.5f, br = h * 0.17f;
+		const float off[6][3] = {{0, 0, 1.0f}, {-0.8f, -0.4f, 0.75f}, {0.7f, -0.5f, 0.8f}, {0.9f, 0.45f, 0.7f}, {-0.6f, 0.6f, 0.75f}, {0.1f, 0.85f, 0.6f}};
+		for(const auto &o : off) al_draw_filled_circle(bx + o[0] * br, by + o[1] * br, o[2] * br, al_map_rgb(20, 20, 20));
+	}
+	al_draw_rounded_rectangle(r.x1, r.y1, r.x2, r.y2, rad, rad, al_map_rgb(40, 40, 40), std::max(1.0f, h * 0.025f));
+}
+
+static void
 draw_lock_box(const Rectangle &cabinet) {
 	const Rectangle b = lock_box_area(cabinet);
 	const float x1 = b.x1, y1 = b.y1, x2 = b.x2, y2 = b.y2;
@@ -1001,7 +1053,7 @@ private:
 // 電腦打開後螢幕上的雷射圖（照使用者 2026-12-16 的草圖）：一個框，中間一條直線分成左右兩格，
 // 依照現在開著的雷射畫線：藍色（第一顆魔方）在右格上緣和右緣，綠色（第二顆魔方）在左格是 ┌┐，紅色沿著底邊橫過兩格
 static void
-draw_laser_map(const Rectangle &screen, bool blue, bool blue2, bool green, bool green2, bool red, bool red2) {
+draw_laser_map(const Rectangle &screen, bool blue, bool blue2, bool blue3, bool green, bool green2, bool red, bool red2) {
 	const float w = screen.x2 - screen.x1, h = screen.y2 - screen.y1;
 	al_draw_filled_rectangle(screen.x1, screen.y1, screen.x2, screen.y2, al_map_rgb(248, 247, 236));
 	const float mx = w * 0.06f, my = h * 0.1f;               // 框和螢幕邊緣的距離
@@ -1023,6 +1075,8 @@ draw_laser_map(const Rectangle &screen, bool blue, bool blue2, bool green, bool 
 	if(blue) line({{0.57f, 0.09f}, {0.935f, 0.09f}, {0.935f, 0.84f}}, al_map_rgb(100, 170, 245));
 	// 藍色 pattern 2（使用者 2026-12-17 給的圖）：從中間那條線往右、高度在中間，走到右邊再往下到底
 	if(blue2) line({{0.585f, 0.53f}, {0.965f, 0.53f}, {0.965f, 1.0f}}, al_map_rgb(100, 170, 245)); // 照使用者 2026-12-17 的圖量的
+	// 藍色 pattern 3（5 那格的門打開擋住光）：只有右邊一條直線，從中間的高度往下到底（使用者 2026-12-17 的圖 IMG_0207）
+	if(blue3) line({{0.965f, 0.53f}, {0.965f, 1.0f}}, al_map_rgb(100, 170, 245));
 	if(green) line({{0.06f, 0.9f}, {0.06f, 0.09f}, {0.47f, 0.09f}, {0.47f, 0.84f}}, al_map_rgb(45, 110, 40));
 	// 綠色 pattern 2（使用者 2026-12-17 給的圖）：從左下往上到中間的高度，再往右越過中間那條線一點
 	if(green2) line({{0.06f, 1.0f}, {0.06f, 0.54f}, {0.599f, 0.54f}}, al_map_rgb(45, 110, 40));
@@ -1070,6 +1124,7 @@ public:
 				box_inner_open = true;
 				update_green_pattern(vm); // 綠色已經是 green_2 的話，第 3 面雷射箱的綠燈亮
 				vm.show_message("The inner door opened.");
+				check_laser_box(vm);
 			}
 			return false;
 		}
@@ -1098,6 +1153,21 @@ protected:
 		const int inset = 6; // 不要蓋到框的黑邊
 		al_set_clipping_rectangle((int)p.x1 + inset, (int)p.y1 + inset, (int)(p.x2 - p.x1) - 2 * inset, (int)(p.y2 - p.y1) - 2 * inset);
 		draw_box_scaled(big_box(), scale(), true);
+		// 綠色雷射被第 7 面三角鏡反射（green_2）、內門也開了：特寫裡也畫出從玩家這邊射進玻璃後面那個孔的光束
+		// （和房間裡一樣上窄下寬、外面深中間淺；使用者 2026-12-17 指出特寫裡沒有光）
+		if(box_open && box_inner_open && vm.laser_on("green_2")) {
+			const Rectangle b = big_box();
+			const float k = scale(), hx = (b.x1 + b.x2) / 2, hy = (b.y1 + b.y2) / 2;
+			const float hr = ((b.x2 - b.x1) - 26 * k) * 0.13f; // 孔的半徑（同 draw_box_scaled）
+			const float top = hr * 0.8f, bot = hr * 1.7f, by = p.y2;
+			const ALLEGRO_COLOR col[2] = {al_map_rgb(40, 220, 80), al_map_rgb(195, 245, 205)};
+			for(int pass = 0; pass < 2; ++pass) {
+				const float m = pass == 0 ? 1.0f : 0.35f, h1 = top * m, h2 = bot * m;
+				al_draw_filled_triangle(hx - h1, hy, hx + h1, hy, hx + h2, by, col[pass]);
+				al_draw_filled_triangle(hx - h1, hy, hx + h2, by, hx - h2, by, col[pass]);
+				al_draw_filled_circle(hx, hy, h1, col[pass]);
+			}
+		}
 		al_set_clipping_rectangle(ox, oy, ow, oh);
 	}
 private:
@@ -1250,7 +1320,7 @@ protected:
 		al_use_transform(&T);
 		draw_desk();
 		// 特寫時螢幕亮起來：電腦還沒打開顯示火、風、水（提示密碼 634），打開了顯示雷射圖
-		if(vm.flag(GameFlag::computer_on)) draw_laser_map(screen, vm.laser_on("blue_1"), vm.laser_on("blue_2"), vm.laser_on("green_1"), vm.laser_on("green_2"), vm.laser_on("red_1"), vm.laser_on("red_2"));
+		if(vm.flag(GameFlag::computer_on)) draw_laser_map(screen, vm.laser_on("blue_1"), vm.laser_on("blue_2"), vm.laser_on("blue_3"), vm.laser_on("green_1"), vm.laser_on("green_2"), vm.laser_on("red_1"), vm.laser_on("red_2"));
 		else if(desk_screen_awake) draw_desk_screen_on(screen);
 		else al_draw_filled_rectangle(screen.x1, screen.y1, screen.x2, screen.y2, al_map_rgb(0, 0, 0)); // 一開始全黑，點滑鼠才亮
 		al_use_transform(&old);
@@ -1413,7 +1483,43 @@ draw_door_keyhole(const Rectangle &a) {
 	draw_keyhole_at(c.x, c.y, r);
 }
 
-// 隔間門的鑰匙：一開始就在物品欄裡（使用者 2026-12-16 要求），拿它點第 3 面的門就解鎖
+// 雷射箱裡的卡片（使用者 2026-12-17，取代感應磁扣）：物品欄畫正面
+class KeyCardItem : public PickupItem
+{
+public:
+	KeyCardItem() : PickupItem(ItemId::key_card, "Card", al_map_rgb(200, 200, 205)) {}
+	void draw_icon(const Rectangle &r) const override {
+		const double w = (r.x2 - r.x1) * 0.85, h = w / 1.6, cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2;
+		draw_key_card(Rectangle(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), false);
+	}
+};
+
+// 卡片的特寫：放大畫卡片，點卡片翻面（正面 No. 黑團、背面 15），點卡片外面關掉
+class KeyCardCloseup : public Closeup
+{
+public:
+	void on_open() override { back = false; }
+	bool on_click(const Point &m) override {
+		if(!card.overlap(Rectangle(m.x, m.y, m.x, m.y))) return true;
+		back = !back;
+		return false;
+	}
+protected:
+	void draw_content() override {
+		const Rectangle &p = panel();
+		const double pw = p.x2 - p.x1, ph = p.y2 - p.y1;
+		double w = pw * 0.7, h = w / 1.6;
+		if(h > ph * 0.7) { h = ph * 0.7; w = h * 1.6; }
+		const double cx = (p.x1 + p.x2) / 2, cy = (p.y1 + p.y2) / 2 - ph * 0.04;
+		card = Rectangle(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2);
+		draw_key_card(card, back);
+		draw_scaled_text(cx, p.y2 - ph * 0.07, ph * 0.06, al_map_rgb(120, 120, 120), "Click the card to flip it");
+	}
+private:
+	bool back = false;
+	Rectangle card;
+};
+
 class DoorKeyItem : public PickupItem
 {
 public:
@@ -1675,6 +1781,7 @@ toggle_door_half(ViewManager &VM) {
 	VM.set_flag(GameFlag::door12_half, !VM.flag(GameFlag::door12_half));
 	refresh_door_poster_hotspots(VM);
 	update_red_pattern(VM);
+	check_laser_box(VM);
 }
 
 // 把門打開：設旗標，並切換海報的熱點
@@ -1860,7 +1967,7 @@ draw_magic5_open(const Rectangle &) {
 	if(!tri_taken[0] && !tri_taken[1]) draw_tri_pair();                     // 兩個三角鏡斜邊靠斜邊併成一根方柱（使用者 2026-12-17 擺法圖）
 	else if(!tri_taken[0] || !tri_taken[1]) draw_tri_prism(tri_mirror_rect()); // 只剩一個：單獨站在中間
 	// 小門：鉸鏈在左邊（x1），另一邊轉到左邊、靠近玩家所以高一點
-	const float open_w = (x2 - x1) * 0.3f, grow = 5;
+	const float open_w = (x2 - x1) * 0.22f, grow = (y2 - y1) * 0.14f; // 門開接近 90 度：窄，但外緣靠近玩家所以上下明顯變長（使用者 2026-12-17 指正）
 	draw_quad({x1, y1, x1 - open_w, y1 - grow, x1 - open_w, y2 + grow, x1, y2}, al_map_rgb(24, 24, 28), edge, 1.5f); // 門背面黑色（使用者 2026-12-17 要求）
 	draw_quad({x1 - open_w - 3, y1 - grow + 1, x1 - open_w, y1 - grow, x1 - open_w, y2 + grow, x1 - open_w - 3, y2 + grow - 1},
 		al_map_rgb(150, 150, 156), edge, 0.8f); // 門的厚度
@@ -1870,13 +1977,22 @@ draw_magic5_open(const Rectangle &) {
 	// 斜邊那面（金屬鏡面）從門外緣（F）斜到 A、朝玩家；整個鏡子塞進 5 那格裡
 	const float fx = x1 - open_w, fty = y1 - grow, fby = y2 + grow;
 	const float ax = x2 - 10, aty = y1 + 3, aby = y2 - 6; // A 在格子後面右邊，比較遠所以短一點
-	// 照使用者 2026-12-17 的示意圖：只看到一片淡藍色的鏡面，左邊貼著門軸（x1，高度和打開的門外緣一樣），
-	// 往右後方斜到格子右邊（A，比較遠所以短一點）；黑色的門露在左邊，右邊露出一點格子裡面
-	(void)fx;
+	// 鏡面的左邊從門外緣（F）開始，把整片黑色門背面蓋住（鏡子的黑色面貼齊門背面，使用者 2026-12-17 指正），
+	// 往右後方斜到格子右邊（A，比較遠所以短一點），右邊露出一點格子裡面
 	const ALLEGRO_COLOR gedge = tri_mirror_edge();
-	draw_quad({x1, fty, ax, aty, ax, aby, x1, fby}, tri_mirror_face(), gedge, 1.5f);
-	al_draw_line(x1 + (ax - x1) * 0.22f, fty + (aty - fty) * 0.22f + 4, x1 + (ax - x1) * 0.22f, fby + (aby - fby) * 0.22f - 4,
+	draw_quad({fx, fty, ax, aty, ax, aby, fx, fby}, tri_mirror_face(), gedge, 1.5f);
+	al_draw_line(fx + (ax - fx) * 0.22f, fty + (aty - fty) * 0.22f + 4, fx + (ax - fx) * 0.22f, fby + (aby - fby) * 0.22f - 4,
 		al_map_rgba(255, 255, 255, 220), 2.5f); // 反光
+}
+
+// 藍色雷射開著時選 pattern（使用者 2026-12-17）：門背面貼了三角鏡 → blue_2（反射往南，藍燈亮）；
+// 5 那格的門開了但還沒貼 → blue_3（光被開著的門擋住，停在門上）；門還關著 → blue_1
+static void
+update_blue_pattern(ViewManager &vm) {
+	if(!vm.laser_on("blue_1") && !vm.laser_on("blue_2") && !vm.laser_on("blue_3")) return;
+	const char *want = !door5_mirror.empty() ? "blue_2" : (magic5_open ? "blue_3" : "blue_1");
+	for(const char *id : {"blue_1", "blue_2", "blue_3"}) vm.set_laser(id, std::string(id) == want);
+	laser_box_lit[0] = !door5_mirror.empty();
 }
 
 // 拿著三角鏡點 5 那格打開的門背面（黑色）：鏡子從物品欄拿掉，黑色面自動貼齊門背面（使用者 2026-12-17 要求）
@@ -1885,13 +2001,9 @@ try_door5_mirror(ViewManager &vm, const std::string &item) {
 	if(!magic5_open || !door5_mirror.empty() || (item != ItemId::tri_mirror1 && item != ItemId::tri_mirror2)) return false;
 	vm.inventory.remove(item);
 	door5_mirror = item;
-	// 藍色雷射已經開著的話，換成被鏡子反射的 blue_2（使用者 2026-12-17 要求）
-	if(vm.laser_on("blue_1")) {
-		vm.set_laser("blue_1", false);
-		vm.set_laser("blue_2", true);
-		laser_box_lit[0] = true; // 第 3 面雷射箱的藍燈亮起來（使用者 2026-12-17 要求）
-	}
+	update_blue_pattern(vm); // 藍色雷射開著的話換成被鏡子反射的 blue_2，第 3 面雷射箱的藍燈亮
 	vm.show_message("The mirror snapped onto the black door.");
+	check_laser_box(vm);
 	return true;
 }
 
@@ -1905,6 +2017,7 @@ try_magic_usb(ViewManager &vm, const std::string &item) {
 	View *v = vm.get_view("R1_N");
 	for(Hotspot &h : v->hotspots)
 		if(h.id == "magic_4") h.text.clear(); // 打開後格子上不再寫 5
+	update_blue_pattern(vm); // 藍色雷射開著的話被打開的門擋住（blue_3）
 	vm.show_message("The center panel slid open.");
 	return true;
 }
@@ -1919,7 +2032,7 @@ public:
 		const Rectangle near(hole.x1 - 6, hole.y1 - 6, hole.x2 + 6, hole.y2 + 6);
 		if(q.overlap(near)) return try_magic_usb(vm_, item_id);
 		// 門背面（往左翻開的那片）或 5 那格：貼三角鏡
-		const float ow = (magic5_area.x2 - magic5_area.x1) * 0.3f;
+		const float ow = (magic5_area.x2 - magic5_area.x1) * 0.22f;
 		const Rectangle door(magic5_area.x1 - ow - 6, magic5_area.y1 - 8, magic5_area.x2, magic5_area.y2 + 8);
 		return q.overlap(door) && try_door5_mirror(vm_, item_id);
 	}
@@ -2070,6 +2183,7 @@ build_room_views(ViewManager &VM) {
 	desk_screen_awake = false;
 	box_open = false;
 	box_inner_open = false;
+	laser_box_open = key_card_taken = false;
 	cabinet5_open = false;
 	pad7_mirror.clear();
 	magic_usb_in = false;
@@ -2237,6 +2351,7 @@ build_room_views(ViewManager &VM) {
 			pad7_mirror = item;
 			update_green_pattern(VM); // 綠色雷射開著的話換成 green_2
 			VM.show_message("The mirror snapped onto the black square.");
+			check_laser_box(VM);
 			return true;
 		};
 		VM.add_hotspot("R2_S", pad);
@@ -2299,6 +2414,9 @@ build_room_views(ViewManager &VM) {
 			VM.inventory.add(b.first);
 		}
 	}
+	// 感應磁扣（proposal 關卡五）：第 3 面雷射箱三顆燈都亮、箱子打開後在裡面拿
+	VM.add_item(std::make_unique<KeyCardItem>());
+	VM.add_popup(ItemId::key_card, std::make_unique<KeyCardCloseup>()); // 物品欄點兩下看卡片特寫（可以翻面）
 	// 隔間門的鑰匙：一開始就在物品欄裡（使用者 2026-12-16 要求），房間裡不會出現
 	VM.add_item(std::make_unique<DoorKeyItem>());
 	// 三原色海報：貼在隔間門背面，撕下來才放進物品欄（peel_door_poster）
@@ -2359,6 +2477,14 @@ build_room_views(ViewManager &VM) {
 		box.area = Rectangle(m.x1 - 3, m.y1 - 3, m.x2 + 3, m.y2 + 3);
 		box.painter = draw_laser_box; // 斜放的雷射箱（使用者 2026-12-17 草圖）
 		box.id = "mirror_box_3";
+		// 打開後點箱子：拿走裡面的卡片，順便打開卡片特寫
+		box.on_click = [&VM]() {
+			if(!laser_box_open || key_card_taken) return;
+			key_card_taken = true;
+			VM.inventory.add(ItemId::key_card);
+			VM.open_popup(ItemId::key_card);
+			VM.show_message("You got a card.");
+		};
 		Hotspot cab = make_hotspot(0, 0, 0, 0, "", "");
 		cab.area = Rectangle(cx - 95, m.y2 + 3, cx + 95, f.y2 + 8);
 		cab.painter = draw_drawer_cabinet;
@@ -2540,6 +2666,20 @@ build_room_views(ViewManager &VM) {
 		blue2.add_path("R1_E", {hole_e, {1, 0}});
 		blue2.add_cone("R1_S", {0.4996, 0.440, 0.0086, 0.5, 0.691, 0.041});
 		VM.add_laser_pattern("blue_2", blue2);
+
+		//   blue_3：5 那格的門用灰色 USB 打開了、還沒貼三角鏡（使用者 2026-12-17 要求）：門開接近 90 度、伸到光束的路上，
+		//           光從魔方往左走到門的背面就被擋住；第 2 面和 blue_1 一樣，第 3、4 面看不到
+		LaserPattern blue3;
+		blue3.color = blue.color;
+		blue3.h = blue.h;
+		{
+			const float open_w = (magic5_area.x2 - magic5_area.x1) * 0.22f; // 同 draw_magic5_open
+			const double x_door = magic5_area.x1 - open_w * 0.5;            // 光束那個深度打到門板的位置
+			const double u_door = (x_door - xa) / (xb - xa);
+			blue3.add_path("R1_N", {hole_n, {hole_n.t, u_door}});
+		}
+		blue3.add_path("R1_E", {hole_e, {1, 0}});
+		VM.add_laser_pattern("blue_3", blue3);
 	}
 	//   red_1：第二顆魔方的兩格電池座放滿。從隔間二東南角魔方的紅色面（朝北）往北沿著東牆（第 6 面）走，
 	//          穿過隔間門，再沿著隔間一的東牆（第 2 面）走到東北角第一顆魔方（照使用者 2026-12-16 給的五面截圖）
@@ -2640,9 +2780,10 @@ build_room_views(ViewManager &VM) {
 		if(!ItemId::is_battery(item) || VM.flag(GameFlag::battery1)) return false;
 		VM.inventory.remove(item);
 		VM.set_flag(GameFlag::battery1);
-		VM.set_laser(door5_mirror.empty() ? "blue_1" : "blue_2", true); // 鏡子已經貼好就直接是反射的路徑
-		if(!door5_mirror.empty()) laser_box_lit[0] = true;                 // 這時也一起亮第 3 面雷射箱的藍燈
+		VM.set_laser("blue_1", true);
+		update_blue_pattern(VM); // 門開了就被擋住、鏡子已經貼好就直接是反射的路徑（藍燈一起亮）
 		VM.show_message("A blue laser beam shoots out!");
+		check_laser_box(VM);
 		return true;
 	}));
 	//   rubik2 的兩格電池座：一次放一顆電池（先左格再右格），放滿兩顆時紅色、綠色雷射同時打開（使用者 2026-12-16 要求）
@@ -2661,6 +2802,7 @@ build_room_views(ViewManager &VM) {
 		update_red_pattern(VM);   // 門已經開成 45 度的話直接是 red_2
 		update_green_pattern(VM); // 第 7 面已經貼了三角鏡的話直接是 green_2
 		VM.show_message("Red and green laser beams shoot out!");
+		check_laser_box(VM);
 		return true;
 	}));
 
@@ -2678,9 +2820,7 @@ build_room_views(ViewManager &VM) {
 		try_magic_usb(VM, ItemId::usb_gray);
 		tri_taken[0] = tri_taken[1] = true;
 		door5_mirror = ItemId::tri_mirror1; // 第 1 面魔方陣 5 那格的黑色門背面
-		VM.set_laser("blue_1", false);
-		VM.set_laser("blue_2", true);
-		laser_box_lit[0] = true;
+		update_blue_pattern(VM);
 		pad7_mirror = ItemId::tri_mirror2;  // 第 7 面下層置物板上的黑色正方形
 		update_green_pattern(VM);
 	}
