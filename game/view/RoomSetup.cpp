@@ -318,6 +318,8 @@ desk_screen_rect(const RoomProjection &R) {
 
 // 紅色雷射高度線的高度（佔牆高）：層架從上數第二層木板 + 魔方高度的一半（同 ViewManager 的 rubik_box）
 static constexpr double laser_height = 0.03 + (2.0 / 3.0 - 0.03) * 3 / 4 + 0.07 / 2;
+// 第 7 面下層置物板的高度：牆上由上往下數第二條橫線（層架第 3 層木板，使用者 2026-12-17 要求）
+static constexpr double study_shelf2_h = 0.03 + (2.0 / 3.0 - 0.03) * 3 / 4;
 
 // 書桌的大小：前緣的左右、離牆的深度、高度用 RoomProjection 的單位；頂面看起來的深度用像素
 static constexpr double study_u1 = 0.36, study_u2 = 0.64, study_t2 = 0.35, study_top = 0.3;
@@ -346,8 +348,14 @@ draw_study_desk(const RoomProjection &R) {
 		draw_quad({wx1 - out, back_y + d, wx2 + out, back_y + d, wx2 + out, back_y + d + thick, wx1 - out, back_y + d + thick},
 			board_front, board_edge, 2);
 	};
-	shelf_board(wy + 6);    // 下面那片：頂面後緣在紅線正下方 6 像素
-	shelf_board(wy - 92);   // 上面那片：在紅線上方
+	// 上面那片：在紅線上方。使用者 2026-12-17 要求只看得到邊緣（跟眼睛差不多高，看不到頂面）：
+	// 只畫前緣一條長方形，左右寬度和下面那片的前緣一樣，高度是圖上量的（約前緣厚度的 1.6 倍）
+	{
+		const float back_y = wy - 92, d = 16, out = 10, h = 13;
+		const float y1 = back_y + d - h / 2, y2 = back_y + d + h / 2;
+		al_draw_filled_rectangle(wx1 - out, y1, wx2 + out, y2, al_map_rgb(215, 156, 111));
+		al_draw_rectangle(wx1 - out, y1, wx2 + out, y2, board_edge, 2);
+	}
 
 	// ---- 書桌 ----
 	float fx1, fy, fx2;
@@ -360,6 +368,13 @@ draw_study_desk(const RoomProjection &R) {
 		const float mx1 = bx1 + 4, mx2 = bx2 - 4, my1 = wy + 6 + 16 + 8 + 6, my2 = by + 4;
 		al_draw_filled_rectangle(mx1, my1, mx2, my2, al_map_rgb(0xEC, 0xFF, 0xFF));
 		al_draw_rectangle(mx1, my1, mx2, my2, al_map_rgb(150, 190, 190), 4);
+	}
+	// 下層置物板：頂面後緣對齊牆上由上往下數第二條橫線（層架第 3 層木板的高度，使用者 2026-12-17 要求往下移）。
+	// 畫在牆上鏡子後面，蓋住鏡子的上緣（鏡子大小不變）
+	{
+		float tx, ly;
+		R.at(0, 0.5, study_shelf2_h, tx, ly);
+		shelf_board(ly);
 	}
 	float floor_front, floor_back;
 	R.at(study_t2, 0.5, 0, tmp, floor_front);
@@ -615,7 +630,7 @@ static void draw_box_digits(const Rectangle &a) { draw_box_scaled(a, 1, true); }
  * @brief 上鎖的櫃子（照使用者 2026-12-16 的草圖，後來要求寬一點、自然一點）：正面 = a，
  * 上面看得到頂面（箱子就放在上面），兩扇門，右邊那扇靠中間有一個鎖孔，底下一條踢腳板。
  */
-// 第 7 面下層置物板上的黑色正方形貼了哪個三角鏡（空字串 = 還沒貼）
+// 第 7 面下層置物板上的藍色貼紙（原本是黑色正方形）貼了哪個三角鏡（空字串 = 還沒貼）
 static std::string pad7_mirror;
 
 // 綠色雷射開著時，第 7 面貼了三角鏡就用 green_2（被鏡子反射），沒貼用 green_1；
@@ -643,24 +658,31 @@ static ALLEGRO_COLOR tri_mirror_edge() { return al_map_rgb(70, 90, 105); }
  * 斜邊那面（金屬鏡面）朝左前方。
  */
 static void
-draw_pad7(const Rectangle &sq) {
-	al_draw_filled_rectangle(sq.x1, sq.y1, sq.x2, sq.y2, al_map_rgb(18, 18, 20));
+draw_pad7(const Rectangle &sq, float shelf_y) {
+	// 牆上的藍色三角形貼紙（使用者 2026-12-17 要求，原本是黑色正方形）：尖端朝上，寬高和原本的正方形一樣；
+	// 整張貼在牆上，底邊往上移，不碰到置物板。白色細邊、左邊一道淡淡的反光。三角鏡一樣貼在這裡
+	{
+		const float lift = 4, bx1 = sq.x1, bx2 = sq.x2, by = sq.y2 - lift, ty = sq.y1 - lift, cx = (sq.x1 + sq.x2) / 2;
+		al_draw_filled_triangle(bx1, by, bx2, by, cx, ty, al_map_rgb(45, 110, 215));
+		al_draw_triangle(bx1, by, bx2, by, cx, ty, al_map_rgb(235, 242, 255), 1.5f);
+		al_draw_line(cx - (cx - bx1) * 0.3f, ty + (by - ty) * 0.35f, cx - (cx - bx1) * 0.6f, ty + (by - ty) * 0.75f,
+			al_map_rgba(255, 255, 255, 140), 2);
+	}
 	if(pad7_mirror.empty()) return;
 	// 完全照使用者 2026-12-17 的示意圖（逐像素量的，圖上寬 36、高 42）：左右兩條直邊；上緣從左（高 7）斜升到右（高 0），
 	// 下面一條水平線（高 8）和上緣圍出頂面的細三角形；下緣從左（高 35）斜降到右（高 42）。左下角在置物板後緣（sq.y2）
-	const float H = pad7_mirror_h, W = H * 36 / 42, cx = (sq.x1 + sq.x2) / 2, by = sq.y2 + H * 7 / 42, ty = by - H;
+	const float H = pad7_mirror_h, W = H * 36 / 42, cx = (sq.x1 + sq.x2) / 2, by = shelf_y + H * 7 / 42, ty = by - H; // 左下角站在下層置物板的後緣（shelf_y）
 	const float lx = cx - W / 2, rx = cx + W / 2;
 	auto y = [ty, H](float n) { return ty + H * n / 42; };
 	const ALLEGRO_COLOR edge = al_map_rgb(4, 36, 51), face = al_map_rgb(202, 238, 251);
-	// 使用者 2026-12-17 指正角度錯了：綠光從左邊（東）射過來、要往玩家這邊（北）反射，鏡面要朝左前方，
-	// 所以左邊貼著牆（遠，比較高）、右邊靠玩家（近，比較低）：把示意圖左右翻過來
-	draw_quad({lx, y(0), rx, y(7), rx, y(42), lx, y(35)}, face, edge, 1.5f);
-	al_draw_line(lx, y(0), rx, y(0), edge, 1.2f);                     // 頂面貼牆那條邊
-	al_draw_filled_triangle(lx, y(0), rx, y(0), rx, y(7), al_map_rgb(150, 190, 205)); // 頂面的細三角形
-	al_draw_line(rx, y(0), rx, y(7), al_map_rgb(21, 96, 130), 1.2f);
-	// 反光：和第 1 面門背面那顆一樣（距左邊 22% 的一條白線，粗 2.5，上下各留 4），畫在頂面以下的正面上
+	// 使用者 2026-12-17 晚上的新示意圖（逐像素量的，圖上寬 36、高 42）：一片四邊形，沒有頂面那條線。
+	// 上緣水平（使用者 2026-12-17 要求，跟上面的檯子平行；整體大小不變，高 0），下緣從左（高 35）斜降到右（高 42）
+	draw_quad({lx, y(0), rx, y(0), rx, y(42), lx, y(35)}, face, edge, 1.5f);
+	// 頂面的前緣（使用者 2026-12-17 要求，看起來立體一點）：從左上角往右稍微斜下，幾乎貼著上緣
+	al_draw_line(lx, y(0), rx, y(4), al_map_rgb(21, 96, 130), 1.2f);
+	// 反光：和第 1 面門背面那顆一樣（距左邊 22% 的一條白線，粗 2.5，上下各留 4），跟著上下緣斜
 	const float gx = lx + W * 0.22f;
-	al_draw_line(gx, y(8) + 4, gx, y(35 + 7 * 0.22f) - 4, al_map_rgba(255, 255, 255, 220), 2.5f);
+	al_draw_line(gx, y(0) + 4, gx, y(35 + 7 * 0.22f) - 4, al_map_rgba(255, 255, 255, 220), 2.5f);
 }
 
 static bool cabinet5_open = false; // 第 5 面櫃子用櫃子鑰匙打開了沒（使用者 2026-12-17 要求）
@@ -2334,7 +2356,7 @@ build_room_views(ViewManager &VM) {
 		desk.id = "study_desk";
 		VM.add_hotspot("R2_S", desk);
 
-		// 下層置物板頂面和紅線交界的牆上，一個小黑色正方形（使用者 2026-12-17 要求）：
+		// 下層置物板頂面和紅線交界的牆上，一張藍色貼紙（原本是黑色正方形，使用者 2026-12-17 要求）：
 		// 拿著三角鏡點它，三角鏡的黑色面自動貼齊這個黑色正方形，站在置物板上（draw_pad7）
 		float px, py;
 		R.at(0, 0.5, laser_height, px, py);
@@ -2342,15 +2364,17 @@ build_room_views(ViewManager &VM) {
 		const Rectangle sq(px - side / 2, py + 6 - side, px + side / 2, py + 6); // 下緣 = 置物板頂面後緣（紅線下 6 像素）
 		Hotspot pad = make_hotspot(0, 0, 0, 0, "", "");
 		const float mh = pad7_mirror_h, mw = mh * 36 / 42; // 貼上去的三角鏡比黑色正方形大，點擊範圍包住它
-		pad.area = Rectangle(px - mw / 2 - 6, std::min(sq.y1, sq.y2 + 6 - mh) - 6, px + mw / 2 + 6, sq.y2 + 16);
+		float tx, shelf_y; // 下層置物板頂面後緣（對齊牆上第二條橫線），三角鏡站在這裡；貼紙位置不動
+		R.at(0, 0.5, study_shelf2_h, tx, shelf_y);
+		pad.area = Rectangle(px - mw / 2 - 6, std::min<double>(sq.y1, shelf_y + 6 - mh) - 6, px + mw / 2 + 6, shelf_y + 16);
 		pad.id = "mirror_pad7";
-		pad.painter = [sq](const Rectangle &) { draw_pad7(sq); };
+		pad.painter = [sq, shelf_y](const Rectangle &) { draw_pad7(sq, shelf_y); };
 		pad.on_use = [&VM](const std::string &item) {
 			if((item != ItemId::tri_mirror1 && item != ItemId::tri_mirror2) || !pad7_mirror.empty()) return false;
 			VM.inventory.remove(item);
 			pad7_mirror = item;
 			update_green_pattern(VM); // 綠色雷射開著的話換成 green_2
-			VM.show_message("The mirror snapped onto the black square.");
+			VM.show_message("The mirror snapped onto the blue sticker.");
 			check_laser_box(VM);
 			return true;
 		};
