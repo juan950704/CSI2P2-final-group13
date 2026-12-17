@@ -30,6 +30,9 @@ namespace ItemId {
 	constexpr const char *battery = "battery", *battery2 = "battery2", *battery3 = "battery3";
 	inline bool is_battery(const std::string &id) { return id == battery || id == battery2 || id == battery3; }
 	constexpr const char *door_key = "door_key"; // 隔間門（第 3 面）的鑰匙
+	constexpr const char *cabinet_key = "cabinet_key"; // 第 5 面櫃子的鑰匙
+	constexpr const char *usb_gray = "usb_gray"; // 灰色 USB（用途還沒定）
+	constexpr const char *tri_mirror1 = "tri_mirror1", *tri_mirror2 = "tri_mirror2"; // 兩個三角鏡
 	constexpr const char *color_poster = "color_poster";
 	constexpr const char *keypad = "keypad_item"; // 數字鍵盤（隔間二東南角層架下面數來第二層，撿起來插到電腦上）
 	constexpr const char *element_card = "element_card"; // 綠色抽屜裡的卡片（6 火、4 水、3 風） // 隔間門背面撕下來的三原色海報
