@@ -20,6 +20,7 @@ namespace GameFlag {
 	constexpr const char *door12 = "door12_open";   // 隔間一、二之間的門已經打開
 	constexpr const char *door12_unlocked = "door12_unlocked"; // 隔間門（第 3 面）的鎖已經用鑰匙打開
 	constexpr const char *poster_peeled = "door_poster_peeled"; // 隔間門背面的三原色海報已經撕下來
+	constexpr const char *door12_half = "door12_half"; // 隔間門只開 45 度（往隔間一）；海報撕掉後點門板在全開和 45 度之間切換
 	constexpr const char *computer_on = "computer_on"; // 數字鍵盤輸入 634 + Enter，電腦打開
 	// 第二顆魔方（隔間二東南角）牆上的兩格電池座：左格、右格各放了電池（一次放一顆，先放左格）
 	constexpr const char *battery2_left = "battery2_left_in", *battery2_right = "battery2_right_in";
@@ -44,6 +45,12 @@ namespace ItemId {
 struct LaserPoint { double t, u; };
 
 /**
+ * @brief 往玩家這邊（或從玩家這邊往牆）射的光束，照使用者畫的樣子直接畫在畫面上：上窄下寬的梯形，接一個圓（光束打到玩家這邊的截面）。
+ * 座標都用正面牆的比例（x：0 左緣、1 右緣；y：0 上緣、1 下緣；粗細和半徑用正面牆寬的比例）。
+ */
+struct LaserCone { double x1, y1, half1, x2, y2, r; };
+
+/**
  * @brief 一種雷射的樣子（pattern）：每個視角各自寫好要畫的折線，不用計算鏡面反射。
  * @details 機關的狀態改變時（例如鏡子轉了方向），雷射路徑不同就是另一個 pattern：
  * 用 ViewManager::add_laser_pattern() 登記好，再用 set_laser() 開關（可以同時開好幾個，例如不同顏色）。
@@ -56,6 +63,18 @@ struct LaserPattern
 	// 視角 id → 這個視角裡看得到的折線（可以有好幾段）
 	std::map<std::string, std::vector<std::vector<LaserPoint>>> paths;
 	void add_path(const std::string &view_id, const std::vector<LaserPoint> &pts) { paths[view_id].push_back(pts); }
+	// 視角 id → 這個視角裡朝玩家方向的光束（見 LaserCone）
+	std::map<std::string, std::vector<LaserCone>> cones;
+	void add_cone(const std::string &view_id, const LaserCone &c) { cones[view_id].push_back(c); }
+	// 視角 id → 直接畫在畫面上的光束折線（點用正面牆的比例，同 LaserCone；half = 半寬，用正面牆寬的比例）。
+	// 用在照使用者畫的樣子畫、不照透視算的光束；轉角畫成圓的
+	// halves 不是空的話是每個點各自的半寬（朝玩家射的光束越近越粗）
+	struct Strip { std::vector<std::pair<double, double>> pts; double half; std::vector<double> halves; };
+	std::map<std::string, std::vector<Strip>> strips;
+	// 在這些視角裡畫在其他雷射的下面（例如第 5 面 red_2 要被綠色蓋住，使用者 2026-12-17）
+	std::set<std::string> under_views;
+	void add_strip(const std::string &view_id, const std::vector<std::pair<double, double>> &pts, double half,
+		const std::vector<double> &halves = {}) { strips[view_id].push_back({pts, half, halves}); }
 };
 
 /**

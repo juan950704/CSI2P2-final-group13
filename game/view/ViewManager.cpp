@@ -440,13 +440,62 @@ ViewManager::draw_lasers(const View &v) {
 	int cx, cy, cw, ch;
 	al_get_clipping_rectangle(&cx, &cy, &cw, &ch);
 	al_set_clipping_rectangle(0, 0, static_cast<int>(scene_w), DataCenter::get_instance()->window_height);
-	for(const std::string &id : active_lasers) {
+	// 先畫在這個視角要被蓋住的雷射（LaserPattern::under_views），再畫其他的
+	std::vector<std::string> order;
+	for(const std::string &id : active_lasers)
+		if(lasers.at(id).under_views.count(v.id)) order.push_back(id);
+	for(const std::string &id : active_lasers)
+		if(!lasers.at(id).under_views.count(v.id)) order.push_back(id);
+	for(const std::string &id : order) {
 		const LaserPattern &lp = lasers.at(id);
-		auto it = lp.paths.find(v.id);
-		if(it == lp.paths.end()) continue;
 		unsigned char r, g, b;
 		al_unmap_rgb(lp.color, &r, &g, &b);
 		const ALLEGRO_COLOR core = al_map_rgb((r + 255 * 2) / 3, (g + 255 * 2) / 3, (b + 255 * 2) / 3);
+		// 朝玩家方向的光束（LaserCone）：和一般光束一樣外面深、中間一條淺色的亮芯（亮芯是 0.35 倍粗）。
+		// 上緣接著橫的光束時，上緣畫一個圓把轉角補圓，看起來是同一道光轉彎
+		auto draw_cones = [&]() {
+			auto ic = lp.cones.find(v.id);
+			if(ic == lp.cones.end()) return;
+			const double fw = f.x2 - f.x1;
+			for(const LaserCone &c : ic->second) {
+				const float x1 = f.x1 + c.x1 * fw, y1 = f.y1 + c.y1 * fh;
+				const float x2 = f.x1 + c.x2 * fw, y2 = f.y1 + c.y2 * fh;
+				for(int pass = 0; pass < 2; ++pass) {
+					const float k = pass == 0 ? 1.0f : 0.35f, h1 = c.half1 * fw * k, rr = c.r * fw * k;
+					const ALLEGRO_COLOR col = pass == 0 ? lp.color : core;
+					al_draw_filled_triangle(x1 - h1, y1, x1 + h1, y1, x2 + rr, y2, col);
+					al_draw_filled_triangle(x1 - h1, y1, x2 + rr, y2, x2 - rr, y2, col);
+					al_draw_filled_circle(x1, y1, h1, col);
+					al_draw_filled_circle(x2, y2, rr, col);
+				}
+				al_draw_circle(x2, y2, c.r * fw, al_map_rgb(255, 255, 255), 1.5f);
+			}
+		};
+		// 畫面上的折線（LaserPattern::strips）：每段畫成有寬度的長條，中間的轉角補一個圓，外面深、中間淺
+		auto is = lp.strips.find(v.id);
+		if(is != lp.strips.end()) {
+			const double fw = f.x2 - f.x1;
+			for(const LaserPattern::Strip &st : is->second)
+				for(int pass = 0; pass < 2; ++pass) {
+					const double k = pass == 0 ? 1.0 : 0.35;
+					auto hw = [&](size_t i) { return static_cast<float>((st.halves.empty() ? st.half : st.halves[i]) * fw * k); };
+					const ALLEGRO_COLOR col = pass == 0 ? lp.color : core;
+					for(size_t i = 0; i + 1 < st.pts.size(); ++i) {
+						const float ax = f.x1 + st.pts[i].first * fw, ay = f.y1 + st.pts[i].second * fh;
+						const float bx = f.x1 + st.pts[i + 1].first * fw, by = f.y1 + st.pts[i + 1].second * fh;
+						const float len = std::max(1e-3f, std::hypot(bx - ax, by - ay)), ux = -(by - ay) / len, uy = (bx - ax) / len;
+						const float ha = hw(i), hb = hw(i + 1);
+						al_draw_filled_triangle(ax + ux * ha, ay + uy * ha, bx + ux * hb, by + uy * hb, bx - ux * hb, by - uy * hb, col);
+						al_draw_filled_triangle(ax + ux * ha, ay + uy * ha, bx - ux * hb, by - uy * hb, ax - ux * ha, ay - uy * ha, col);
+						if(i > 0) al_draw_filled_circle(ax, ay, ha, col);
+					}
+				}
+		}
+		auto it = lp.paths.find(v.id);
+		if(it == lp.paths.end()) {
+			draw_cones();
+			continue;
+		}
 		for(const std::vector<LaserPoint> &path : it->second) {
 			// 沿著折線取樣：畫面上的點和那裡的粗細
 			std::vector<Point> pts;
@@ -476,6 +525,7 @@ ViewManager::draw_lasers(const View &v) {
 				}
 			}
 		}
+		draw_cones(); // 畫在橫的光束上面，轉角的圓才蓋得住橫光束的尾端
 	}
 	al_set_clipping_rectangle(cx, cy, cw, ch);
 }
