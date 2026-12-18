@@ -24,6 +24,8 @@ public:
 	virtual ~Closeup() = default;
 	// 每次打開時呼叫，可以用來重設狀態；預設什麼都不做
 	virtual void on_open() {}
+	// 每次關掉時呼叫（點外面、換視角、打開別的特寫都算），可以用來把暫時放上去的東西收回；預設什麼都不做
+	virtual void on_close() {}
 	// 在場景裡點擊時呼叫，m 是滑鼠位置；回傳 true 表示關掉特寫。預設：點任何地方都關掉
 	virtual bool on_click(const Point &m) { (void)m; return true; }
 	// 手上拿著道具 item_id 點特寫框裡面時呼叫（框外面還是走 on_click）；回傳 true 表示道具用掉了（會放下），
@@ -86,16 +88,22 @@ class RubikCloseup : public CubeCloseup
 {
 public:
 	// use_on_holder：拿著道具點特寫裡的電池座時呼叫（參數是道具 id），回傳 true 表示道具用掉了；遊戲邏輯寫在 RoomSetup.cpp
-	RubikCloseup(ViewManager &vm, std::function<bool(const std::string &)> use_on_holder)
-		: vm(vm), use_on_holder(use_on_holder) {}
+	// take_from_holder：手上沒拿東西點電池座時呼叫（參數是格子 0），把電池拆下來（使用者 2026-12-18 要求電池座要能拆卸）
+	RubikCloseup(ViewManager &vm, std::function<bool(const std::string &)> use_on_holder, std::function<void(int)> take_from_holder = nullptr)
+		: vm(vm), use_on_holder(use_on_holder), take_from_holder(take_from_holder) {}
 	bool on_use(const Point &m, const std::string &item_id) override {
 		return m.overlap(holder_rect) && use_on_holder && use_on_holder(item_id);
+	}
+	bool on_click(const Point &m) override {
+		if(take_from_holder && m.overlap(holder_rect)) { take_from_holder(0); return false; }
+		return true;
 	}
 protected:
 	void draw_content() override;
 private:
 	ViewManager &vm;
 	std::function<bool(const std::string &)> use_on_holder;
+	std::function<void(int)> take_from_holder;
 	Rectangle holder_rect; // 特寫裡電池座正面的範圍（draw_content 時算好）
 };
 
@@ -108,17 +116,24 @@ class Rubik2Closeup : public CubeCloseup
 {
 public:
 	// use_on_holder：拿著道具點特寫裡的兩格電池座時呼叫（參數是道具 id），回傳 true 表示道具用掉了；遊戲邏輯寫在 RoomSetup.cpp
-	Rubik2Closeup(ViewManager &vm, std::function<bool(const std::string &)> use_on_holder)
-		: vm(vm), use_on_holder(use_on_holder) {}
+	// take_from_holder：手上沒拿東西點電池座時呼叫（參數 0 = 左格、1 = 右格），把那格的電池拆下來
+	Rubik2Closeup(ViewManager &vm, std::function<bool(const std::string &)> use_on_holder, std::function<void(int)> take_from_holder = nullptr)
+		: vm(vm), use_on_holder(use_on_holder), take_from_holder(take_from_holder) {}
 	bool on_use(const Point &m, const std::string &item_id) override {
 		return m.overlap(holder_rect) && use_on_holder && use_on_holder(item_id);
+	}
+	bool on_click(const Point &m) override {
+		if(take_from_holder && m.overlap(holder_rect)) { take_from_holder(m.x < holder_split_x ? 0 : 1); return false; }
+		return true;
 	}
 protected:
 	void draw_content() override;
 private:
 	ViewManager &vm;
 	std::function<bool(const std::string &)> use_on_holder;
+	std::function<void(int)> take_from_holder;
 	Rectangle holder_rect;
+	double holder_split_x = 0; // 左右兩格的分界（draw_content 時算好）
 };
 
 #endif

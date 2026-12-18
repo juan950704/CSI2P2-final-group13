@@ -75,6 +75,9 @@ struct View
 	// 層架下面數來第二層放著數字鍵盤（有一條線），隔間二東南角的層架（第 6、7 面都看得到），撿走就不畫（使用者 2026-12-16 要求）
 	bool keypad_left = false;
 	bool keypad_right = false;
+	// 層架下面數來第二層（紅色 USB 上面那層）放著密碼櫃（使用者 2026-12-18 要求，隔間一東北角的層架，第 1、2 面都看得到）
+	bool safe_left = false;
+	bool safe_right = false;
 	std::vector<Hotspot> hotspots;
 };
 

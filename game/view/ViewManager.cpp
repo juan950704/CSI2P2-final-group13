@@ -84,7 +84,7 @@ ViewManager::go_to(const std::string &id) {
 	GAME_ASSERT(get_view(id) != nullptr, "view not found: %s", id.c_str());
 	debug_log("<ViewManager> %s -> %s\n", current.c_str(), id.c_str());
 	current = id;
-	popup = nullptr; // 換視角時關掉跳出式特寫
+	close_popup(); // 換視角時關掉跳出式特寫
 }
 
 /**
@@ -144,7 +144,7 @@ ViewManager::add_pickup(const std::string &view_id, int x1, int y1, int x2, int 
 	h.on_click = [this, view_id, item_id]() {
 		inventory.add(item_id);
 		set_hotspot_enabled(view_id, item_id, false);
-		show_message("Got: " + inventory.get_info(item_id)->name);
+		// 放進物品欄時不顯示文字（使用者 2026-12-18 要求）
 	};
 	add_hotspot(view_id, h);
 }
@@ -262,12 +262,11 @@ ViewManager::update() {
 	}
 
 	// 跳出式特寫打開時：點擊交給特寫處理（Closeup::on_click），回傳 true 就關掉
-	// 手上拿著道具點框裡面：交給 Closeup::on_use（用掉了就放下道具，不能用就顯示 "Nothing happens."）
+	// 手上拿著道具點框裡面：交給 Closeup::on_use（用掉了就放下道具，不能用就什麼都不顯示，使用者 2026-12-18 要求拿掉所有 Nothing happens）
 	const std::string held = inventory.selected_id();
 	if(popup) {
 		if(!held.empty() && m.overlap(popup->panel())) {
 			if(popup->on_use(m, held)) inventory.selected = -1;
-			else show_message("Nothing happens.");
 			return;
 		}
 		if(popup->on_click(m)) close_popup();
@@ -291,10 +290,9 @@ ViewManager::update() {
 			open_popup(h.zoom);
 			return;
 		}
-		// 手上拿著道具：這個熱點能用就使用，不能用就顯示 "Nothing happens."（道具還拿在手上，按右鍵放下）
+		// 手上拿著道具：這個熱點能用就使用，不能用就什麼都不做（道具還拿在手上，按右鍵放下）
 		if(!held.empty()) {
 			if(h.on_use && h.on_use(held)) inventory.selected = -1;
-			else show_message("Nothing happens.");
 			return;
 		}
 		if(h.on_click) h.on_click();
@@ -302,7 +300,6 @@ ViewManager::update() {
 		return;
 	}
 	// 手上拿著道具點到空的地方
-	if(!held.empty()) show_message("Nothing happens.");
 }
 
 void
@@ -378,6 +375,8 @@ static const ShelfBox usb_cap_box_left = {0.32, 0.52, 0.41, 0.67, 0, 0.014, 0};
 static const ShelfBox usb_plug_box_left = {0.52, 0.70, 0.43, 0.65, 0, 0.013, 0};
 // 數字鍵盤：平放在層架下面數來第二層（level 1），黑色扁盒子（使用者 2026-12-16 要求）
 static const ShelfBox keypad_box = {0.18, 0.58, 0.38, 0.88, 1, 0.012, 0};
+// 密碼櫃（使用者 2026-12-18 要求）：隔間一東北角層架、紅色 USB 上面那層（level 1），金屬灰的小保險櫃，幾乎佔滿那層
+static const ShelfBox safe_box = {0.1, 0.9, 0.12, 0.88, 1, 0.12, 0};
 static const ShelfBox &usb_cap_box(bool left) { return left ? usb_cap_box_left : usb_cap_box_right; }
 static const ShelfBox &usb_plug_box(bool left) { return left ? usb_plug_box_left : usb_plug_box_right; }
 static const ShelfBox &
@@ -625,6 +624,13 @@ ViewManager::shelf_usb_area(bool left) const {
 }
 
 Rectangle
+ViewManager::shelf_safe_area(bool left) const {
+	Point p[8];
+	shelf_box_corners(left, safe_box, p);
+	return bounds_of(p);
+}
+
+Rectangle
 ViewManager::shelf_keypad_area(bool left) const {
 	Point p[8];
 	shelf_box_corners(left, keypad_box, p);
@@ -759,6 +765,54 @@ ViewManager::draw_shelf_items(bool left) {
 				const double x1 = 0.1 + c * 0.21, x2 = x1 + 0.15, y1 = 0.22 + r * 0.155, y2 = y1 + 0.11;
 				draw_face(top(x1, y1), top(x2, y1), top(x2, y2), top(x1, y2), al_map_rgb(85, 85, 90), al_map_rgb(85, 85, 90), 0);
 			}
+	}
+	// 紅色 USB 上面那層的密碼櫃（使用者 2026-12-18 要求）：金屬灰的箱子，朝玩家那面是門，門上一塊小小的密碼面板。
+	// 打開（GameFlag::shelf_safe_open）後門那面變成深色的洞（裡面目前是空的）
+	if(left ? v->safe_left : v->safe_right) {
+		Point q[8];
+		shelf_box_corners(left, safe_box, q);
+		const ALLEGRO_COLOR edge = al_map_rgb(60, 62, 66);
+		draw_face(q[7], q[6], q[5], q[4], al_map_rgb(200, 202, 207), edge, 0, 1.5f); // 頂面
+		draw_face(q[4], q[7], q[3], q[0], al_map_rgb(140, 142, 148), edge, 0, 1.5f); // 內側面
+		draw_face(q[7], q[6], q[2], q[3], al_map_rgb(170, 172, 178), edge, 0, 1.5f); // 正面（門）
+		auto lerp = [](const Point &a, const Point &b, double k) { return Point(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k); };
+		// 正面上的點：x 0 = 內側（q7 / q3）、1 = 外側（q6 / q2），y 0 = 上、1 = 下
+		auto fp = [&](double x, double y) { return lerp(lerp(q[7], q[6], x), lerp(q[3], q[2], x), y); };
+		// 密碼櫃的門（鎖面）朝南（使用者 2026-12-18 指正）：朝北看（右邊層架，第 1 面）是正對玩家的正面；
+		// 朝東看（左邊層架，第 2 面）門在朝房間中間的那個側面（q4 q7 q3 q0），正面是櫃子的另一面、不畫門。
+		// dp(x, y)：門上的點，x 0 = 站在門前看的左邊、1 = 右邊，y 0 = 上、1 = 下
+		auto dp = [&](double x, double y) {
+			if(left) return lerp(lerp(q[7], q[4], x), lerp(q[3], q[0], x), y); // 側面：靠玩家那邊（西）是門的左邊
+			return fp(x, y);
+		};
+		if(flag(GameFlag::shelf_safe_open)) {
+			draw_face(dp(0.06, 0.1), dp(0.94, 0.1), dp(0.94, 0.92), dp(0.06, 0.92), al_map_rgb(30, 31, 34), edge, 0, 1);
+			draw_face(dp(0.16, 0.2), dp(0.84, 0.2), dp(0.84, 0.8), dp(0.16, 0.8), al_map_rgb(80, 82, 87), al_map_rgb(80, 82, 87), 0, 1); // 後面的板子
+			if(!left && !flag(GameFlag::safe_key_taken)) { // 裡面的金色鑰匙（房間裡畫成一小條金色）
+				const Point a = dp(0.3, 0.74), b = dp(0.7, 0.74);
+				const float r = std::max(1.5f, static_cast<float>((b.x - a.x) * 0.1));
+				al_draw_line(a.x + r, a.y, b.x, b.y, al_map_rgb(215, 178, 72), std::max(1.5f, r * 0.6f));
+				al_draw_filled_circle(a.x + r, a.y, r, al_map_rgb(215, 178, 72));
+			}
+		} else {
+			draw_face(dp(0.06, 0.1), dp(0.94, 0.1), dp(0.94, 0.92), dp(0.06, 0.92), left ? al_map_rgb(148, 150, 156) : al_map_rgb(178, 180, 186), edge, 0, 1); // 門縫
+			// 鎖面（使用者 2026-12-18 草圖 IMG_0222）：三個方形凹洞（跟特寫一樣每個 0.22 門寬）+ 右邊一顆小星星
+			for(int i = 0; i < 3; ++i) { // 每個洞 0.22 門寬，跟紅色架子上的方塊差不多大
+				const double hx = 0.07 + i * 0.26;
+				draw_face(dp(hx, 0.39), dp(hx + 0.22, 0.39), dp(hx + 0.22, 0.63), dp(hx, 0.63), al_map_rgb(95, 97, 103), edge, 0, 1);
+				draw_face(dp(hx + 0.045, 0.435), dp(hx + 0.175, 0.435), dp(hx + 0.175, 0.585), dp(hx + 0.045, 0.585), al_map_rgb(45, 47, 52), al_map_rgb(45, 47, 52), 0, 1);
+				if(flag(std::string("safe_hole_") + char('0' + i))) // 洞裡放了數字方塊（RoomSetup 的 ShelfSafeCloseup 設的）
+					draw_face(dp(hx + 0.015, 0.405), dp(hx + 0.205, 0.405), dp(hx + 0.205, 0.615), dp(hx + 0.015, 0.615), al_map_rgb(150, 200, 250), al_map_rgb(60, 120, 210), 0, 1);
+			}
+			const Point sc = dp(0.9, 0.51);
+			const double sr = std::max(1.5, std::abs(dp(1, 0.5).x - dp(0, 0.5).x) * 0.045);
+			for(int i = 0; i < 5; ++i) { // 小星星：五個三角形
+				const double a = -ALLEGRO_PI / 2 + i * 2 * ALLEGRO_PI / 5, b1 = a - ALLEGRO_PI / 5, b2 = a + ALLEGRO_PI / 5;
+				al_draw_filled_triangle(sc.x + sr * std::cos(a), sc.y + sr * std::sin(a), sc.x + sr * 0.42 * std::cos(b1), sc.y + sr * 0.42 * std::sin(b1),
+					sc.x + sr * 0.42 * std::cos(b2), sc.y + sr * 0.42 * std::sin(b2), al_map_rgb(60, 60, 68));
+				al_draw_filled_triangle(sc.x, sc.y, sc.x + sr * 0.42 * std::cos(b1), sc.y + sr * 0.42 * std::sin(b1), sc.x + sr * 0.42 * std::cos(b2), sc.y + sr * 0.42 * std::sin(b2), al_map_rgb(60, 60, 68));
+			}
+		}
 	}
 	const int cube_id = left ? v->rubik_left : v->rubik_right; // 1 或 2，0 表示這邊沒有魔方
 	if(cube_id == 0) return;
@@ -1214,6 +1268,7 @@ void
 ViewManager::open_popup(const std::string &id) {
 	auto it = popups.find(id);
 	GAME_ASSERT(it != popups.end(), "popup not found: %s (call add_popup first)", id.c_str());
+	close_popup();
 	popup = it->second.get();
 	popup->on_open();
 }

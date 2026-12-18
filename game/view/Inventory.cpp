@@ -177,7 +177,7 @@ Inventory::draw(const Point &mouse) const {
 	}
 
 	// 滑鼠指到的道具：在格子左邊顯示名稱
-	if(hover >= 0) {
+	if(hover >= 0 && !get_info(items[hover])->name.empty()) { // 名稱空白的道具（例如冷氣遙控器）不顯示
 		Rectangle r = slot_rect(hover - first);
 		const std::string &name = get_info(items[hover])->name;
 		ALLEGRO_FONT *font = FC->caviar_dreams[FontSize::MEDIUM];

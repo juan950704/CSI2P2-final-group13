@@ -21,6 +21,8 @@ namespace GameFlag {
 	constexpr const char *door12_unlocked = "door12_unlocked"; // 隔間門（第 3 面）的鎖已經用鑰匙打開
 	constexpr const char *poster_peeled = "door_poster_peeled"; // 隔間門背面的三原色海報已經撕下來
 	constexpr const char *door12_half = "door12_half"; // 隔間門只開 45 度（往隔間一）；海報撕掉後點門板在全開和 45 度之間切換
+	constexpr const char *safe_key_taken = "safe_key_taken"; // 308 密碼櫃裡的金色鑰匙撿走了
+	constexpr const char *shelf_safe_open = "shelf_safe_open"; // 隔間一東北角層架上的密碼櫃打開了（密碼 308）
 	constexpr const char *computer_on = "computer_on"; // 數字鍵盤輸入 634 + Enter，電腦打開
 	// 第二顆魔方（隔間二東南角）牆上的兩格電池座：左格、右格各放了電池（一次放一顆，先放左格）
 	constexpr const char *battery2_left = "battery2_left_in", *battery2_right = "battery2_right_in";
@@ -29,10 +31,14 @@ namespace GameFlag {
 // 電池類的道具（兩顆電池的道具 id 不一樣，但對電池座的用法共通）：電池座判斷「是不是電池」都用這個
 namespace ItemId {
 	constexpr const char *battery = "battery", *battery2 = "battery2", *battery3 = "battery3";
-	inline bool is_battery(const std::string &id) { return id == battery || id == battery2 || id == battery3; }
+	constexpr const char *battery4 = "battery4"; // 冷氣遙控器背面電池座裡拿出來的電池（使用者 2026-12-18 要求）
+	inline bool is_battery(const std::string &id) { return id == battery || id == battery2 || id == battery3 || id == battery4; }
 	constexpr const char *door_key = "door_key"; // 隔間門（第 3 面）的鑰匙
 	constexpr const char *cabinet_key = "cabinet_key"; // 第 5 面櫃子的鑰匙
 	constexpr const char *usb_gray = "usb_gray"; // 灰色 USB（用途還沒定）
+	constexpr const char *black_cube = "black_cube"; // 魔方陣 B 格裡的純黑方塊（使用者 2026-12-18 要求，沒有名稱、用途還沒定）
+	constexpr const char *hand_mirror = "hand_mirror"; // 第二關的長方形鏡子（使用者 2026-12-18 草圖 IMG_0217，先放開局物品欄，用途還沒定）
+	constexpr const char *ac_remote = "ac_remote"; // 冷氣遙控器（使用者 2026-12-18 要求，用途還沒定）
 	constexpr const char *tri_mirror1 = "tri_mirror1", *tri_mirror2 = "tri_mirror2", *key_card = "key_card"; // 兩個三角鏡
 	constexpr const char *color_poster = "color_poster";
 	constexpr const char *keypad = "keypad_item"; // 數字鍵盤（隔間二東南角層架下面數來第二層，撿起來插到電腦上）
@@ -112,6 +118,7 @@ public:
 	Rectangle battery_holder_area(bool left) const;
 	// 層架最下層紅色 USB 在畫面上的範圍（撿起來的熱點用），left：在左邊還是右邊的層架
 	Rectangle shelf_usb_area(bool left) const;
+	Rectangle shelf_safe_area(bool left) const; // 層架下面數來第二層的密碼櫃（隔間一東北角）的點擊範圍
 	Rectangle shelf_keypad_area(bool left) const; // 層架下面數來第二層的數字鍵盤（含線）的點擊範圍
 	// 第二顆魔方的牆上電池座在畫面上的範圍：on_front = true 是掛在正面牆右邊（朝東看），false 是在左側牆上（朝南看）
 	Rectangle wall_holder_area(bool on_front) const;
@@ -150,7 +157,7 @@ public:
 	// 跳出式特寫（見 Closeup.h）：登記一個特寫，熱點的 zoom 設成這個 id 就能打開它
 	void add_popup(const std::string &id, std::unique_ptr<Closeup> popup);
 	void open_popup(const std::string &id);
-	void close_popup() { popup = nullptr; }
+	void close_popup() { Closeup *p = popup; popup = nullptr; if(p) p->on_close(); }
 	// 把 view_id 視角裡 zoom == group 的熱點放大畫進 panel 框裡（HotspotGroupCloseup 用）
 	void draw_hotspot_group(const std::string &view_id, const std::string &group, const Rectangle &panel);
 	// 放大特寫裡的一點（畫面座標）換回房間視角裡的座標，用來判斷點到放大圖裡的哪個東西

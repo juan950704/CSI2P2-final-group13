@@ -143,6 +143,7 @@ Rubik2Closeup::draw_content() {
 	if(vm.flag(GameFlag::battery2_left)) draw_battery_in_slot(g0.x, g0.y, g0.x + hw / 2, g2.y);
 	if(vm.flag(GameFlag::battery2_right)) draw_battery_in_slot(g0.x + hw / 2, g0.y, g2.x, g2.y);
 	holder_rect = Rectangle(g0.x, g0.y + oh.y, g2.x + oh.x, g2.y); // 點擊範圍：整個電池座（兩格一起）
+	holder_split_x = g0.x + hw / 2;
 
 	// 魔方：正面紅色、右側綠色，兩面都有雷射口
 	const Point f0(x0, by - S);

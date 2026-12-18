@@ -8,7 +8,7 @@ PickupItem::pick_up(ViewManager &vm) {
 	taken_ = true;
 	vm.inventory.add(id_);
 	for(const auto &p : places_) vm.set_hotspot_enabled(p.first, id_, false);
-	vm.show_message("Got: " + name_);
+	// 放進物品欄時不顯示文字（使用者 2026-12-18 要求）
 	on_picked_up(vm);
 }
 
