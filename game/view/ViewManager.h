@@ -36,6 +36,7 @@ namespace ItemId {
 	constexpr const char *door_key = "door_key"; // 隔間門（第 3 面）的鑰匙
 	constexpr const char *cabinet_key = "cabinet_key"; // 第 5 面櫃子的鑰匙
 	constexpr const char *usb_gray = "usb_gray"; // 灰色 USB（用途還沒定）
+	constexpr const char *scissors = "scissors"; // 第 7 面書桌右邊抽屜裡的剪刀（使用者 2026-12-18 要求，用途還沒定）
 	constexpr const char *black_cube = "black_cube"; // 魔方陣 B 格裡的純黑方塊（使用者 2026-12-18 要求，沒有名稱、用途還沒定）
 	constexpr const char *hand_mirror = "hand_mirror"; // 第二關的長方形鏡子（使用者 2026-12-18 草圖 IMG_0217，先放開局物品欄，用途還沒定）
 	constexpr const char *ac_remote = "ac_remote"; // 冷氣遙控器（使用者 2026-12-18 要求，用途還沒定）
@@ -158,6 +159,7 @@ public:
 	void add_popup(const std::string &id, std::unique_ptr<Closeup> popup);
 	void open_popup(const std::string &id);
 	void close_popup() { Closeup *p = popup; popup = nullptr; if(p) p->on_close(); }
+	bool popup_open() const { return popup != nullptr; } // 現在有沒有打開的特寫
 	// 把 view_id 視角裡 zoom == group 的熱點放大畫進 panel 框裡（HotspotGroupCloseup 用）
 	void draw_hotspot_group(const std::string &view_id, const std::string &group, const Rectangle &panel);
 	// 放大特寫裡的一點（畫面座標）換回房間視角裡的座標，用來判斷點到放大圖裡的哪個東西

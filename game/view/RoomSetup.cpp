@@ -42,6 +42,10 @@ make_hotspot(int x1, int y1, int x2, int y2, const std::string &label, const std
 
 // 冷氣機底下的出風口是不是打開的（一開始關著）= 冷氣開了沒：遙控器兩顆電池都裝好、在第 4 面按電源鍵就開（使用者 2026-12-18 要求）
 static bool ac_vent_open = false;
+// 冷氣裡藏的電池（使用者 2026-12-18 要求：開局那顆電池改放在冷氣裡，冷氣打開就自由落下掉在泰迪熊上）
+// 0 = 還在冷氣裡；1 = 冷氣開了、等特寫關掉再開始掉；2 = 正在掉（ac_battery_fall_start 起算）；3 = 躺在泰迪熊頭上；4 = 撿走了
+static int ac_battery_state = 0;
+static double ac_battery_fall_start = 0;
 
 /**
  * @brief 壁掛式分離式冷氣機（照使用者給的參考照片，沒有背景圖時的佔位畫法），塞在 a 這個範圍裡。
@@ -437,6 +441,54 @@ static constexpr double study_shelf2_h = 0.03 + (2.0 / 3.0 - 0.03) * 3 / 4;
 static constexpr double study_u1 = 0.36, study_u2 = 0.64, study_t2 = 0.35, study_top = 0.3;
 static constexpr double study_top_depth = 40, study_top_inset = 22;
 
+// 第 7 面書桌的兩個抽屜（使用者 2026-12-18 要求可以拉開）：0 左、1 右；右邊抽屜裡放一把剪刀
+static bool study_drawer_open[2] = {false, false};
+static bool scissors_taken = false;
+static constexpr float study_drawer_pull = 34; // 拉開後抽屜正面往下（往玩家這邊）移多少像素
+
+// 書桌抽屜在畫面上的範圍（關著時的抽屜正面），跟 draw_study_desk 的算法一樣
+static Rectangle
+study_drawer_rect(const RoomProjection &R, int k) {
+	float fx1, fy, fx2, tmp;
+	R.at(study_t2, study_u1, study_top, fx1, fy);
+	R.at(study_t2, study_u2, study_top, fx2, tmp);
+	const float thick = 8, apron = 30, leg = 10;
+	const float ax1 = fx1 + 3 + leg, ax2 = fx2 - 3 - leg, ay1 = fy + thick, ay2 = ay1 + apron, mid = (ax1 + ax2) / 2;
+	return k == 0 ? Rectangle(ax1, ay1, mid, ay2) : Rectangle(mid, ay1, ax2, ay2);
+}
+
+// 拉開的抽屜裡面（看得到的底板）的範圍：剪刀放在這裡、點這裡撿剪刀
+static Rectangle
+study_drawer_inside(const RoomProjection &R, int k) {
+	const Rectangle d = study_drawer_rect(R, k);
+	return Rectangle(d.x1 + 2, d.y1 + 4, d.x2 - 2, d.y1 + study_drawer_pull);
+}
+
+// 剪刀（使用者 2026-12-18 要求）：橫躺，左邊兩個紅色握把圈、右邊兩片交叉的銀色刀刃，r 是外框
+static void
+draw_scissors(const Rectangle &r) {
+	const float w = r.x2 - r.x1, h = r.y2 - r.y1, cy = (r.y1 + r.y2) / 2;
+	const float px = r.x1 + w * 0.45f;                                  // 軸心
+	const float lw = std::max(1.5f, h * 0.12f);
+	const ALLEGRO_COLOR blade = al_map_rgb(200, 205, 212), blade_edge = al_map_rgb(95, 100, 110);
+	const ALLEGRO_COLOR grip = al_map_rgb(210, 45, 45), grip_dark = al_map_rgb(130, 20, 20);
+	// 刀刃：從軸心往右上、右下張開一點的兩個細長三角形
+	al_draw_filled_triangle(px - w * 0.06f, cy - h * 0.06f, px + w * 0.02f, cy + h * 0.1f, r.x2, cy - h * 0.22f, blade);
+	al_draw_triangle(px - w * 0.06f, cy - h * 0.06f, px + w * 0.02f, cy + h * 0.1f, r.x2, cy - h * 0.22f, blade_edge, 1);
+	al_draw_filled_triangle(px - w * 0.06f, cy + h * 0.06f, px + w * 0.02f, cy - h * 0.1f, r.x2 - w * 0.02f, cy + h * 0.22f, blade);
+	al_draw_triangle(px - w * 0.06f, cy + h * 0.06f, px + w * 0.02f, cy - h * 0.1f, r.x2 - w * 0.02f, cy + h * 0.22f, blade_edge, 1);
+	// 握把：兩個紅色的圈，用短柄接到軸心
+	const float gr = h * 0.22f;
+	const float gx = r.x1 + gr + lw, gy[2] = {cy - h * 0.26f, cy + h * 0.26f};
+	for(int i = 0; i < 2; ++i) {
+		al_draw_line(gx + gr * 0.7f, gy[i], px, cy, grip, lw * 1.6f);
+		al_draw_filled_ellipse(gx, gy[i], gr * 1.25f, gr, grip);
+		al_draw_filled_ellipse(gx, gy[i], gr * 0.6f, gr * 0.45f, al_map_rgb(245, 240, 232));
+		al_draw_ellipse(gx, gy[i], gr * 1.25f, gr, grip_dark, 1);
+	}
+	al_draw_filled_circle(px, cy, std::max(1.5f, h * 0.07f), al_map_rgb(70, 70, 75)); // 軸心螺絲
+}
+
 /**
  * @brief 書桌加上方牆上的兩片木色置物板（照使用者 2026-12-16 的草圖）。
  * @details 書桌：四支桌腳、看得到頂面、正面一排兩個抽屜（各一個小把手）。
@@ -511,7 +563,23 @@ draw_study_desk(const RoomProjection &R) {
 	al_draw_line(mid, ay1, mid, ay2, edge, 2);
 	for(int k = 0; k < 2; ++k) {
 		const float cx = k == 0 ? (ax1 + mid) / 2 : (mid + ax2) / 2, cy = (ay1 + ay2) / 2;
-		al_draw_filled_circle(cx, cy, 3.5f, al_map_rgb(70, 50, 35));
+		if(!study_drawer_open[k]) { al_draw_filled_circle(cx, cy, 3.5f, al_map_rgb(70, 50, 35)); continue; }
+		// 拉開的抽屜（使用者 2026-12-18 要求）：原本的位置變成深色的洞，抽屜往玩家這邊拉出來，
+		// 從上面看得到抽屜裡面的底板（右邊抽屜放著剪刀），正面跟著往下移、近一點所以左右寬一點
+		const Rectangle d = study_drawer_rect(R, k);
+		const float p = study_drawer_pull, o = 3;
+		al_draw_filled_rectangle(d.x1 + 1, d.y1 + 1, d.x2 - 1, d.y2 - 1, al_map_rgb(45, 30, 18));
+		draw_quad({d.x1 + 2, d.y1 + 4, d.x2 - 2, d.y1 + 4, d.x2 + o, d.y1 + p, d.x1 - o, d.y1 + p}, al_map_rgb(190, 140, 88), edge, 1.5f); // 底板
+		draw_quad({d.x1 - o, d.y1 + p, d.x1 + 2, d.y1 + 4, d.x1 + 2, d.y1 + 9, d.x1 - o, d.y1 + p + 5}, wood_dark, edge, 1); // 左側板
+		draw_quad({d.x2 + o, d.y1 + p, d.x2 - 2, d.y1 + 4, d.x2 - 2, d.y1 + 9, d.x2 + o, d.y1 + p + 5}, wood_dark, edge, 1); // 右側板
+		if(k == 1 && !scissors_taken) {
+			const Rectangle in = study_drawer_inside(R, k);
+			const float sw = (in.x2 - in.x1) * 0.62f, sh = sw * 0.42f, scx = (in.x1 + in.x2) / 2, scy = (in.y1 + in.y2) / 2 + 2;
+			draw_scissors(Rectangle(scx - sw / 2, scy - sh / 2, scx + sw / 2, scy + sh / 2));
+		}
+		al_draw_filled_rectangle(d.x1 - o, d.y1 + p, d.x2 + o, d.y2 + p + o, wood);  // 抽屜正面
+		al_draw_rectangle(d.x1 - o, d.y1 + p, d.x2 + o, d.y2 + p + o, edge, 2);
+		al_draw_filled_circle(cx, (d.y1 + d.y2) / 2 + p + o / 2, 3.5f, al_map_rgb(70, 50, 35));
 	}
 }
 
@@ -880,7 +948,10 @@ draw_locked_cabinet(const Rectangle &a) {
 
 // 第 3 面抽屜櫃：三個抽屜（0 紅、1 藍、2 綠）打開了沒；拿對應顏色的 USB 點抽屜就會打開（使用者 2026-12-16 要求）
 static bool drawer_open[3] = {false, false, false};
-static const char *const drawer_usb[3] = {"usb_red", "usb_blue", "usb_green"}; // 每個抽屜要用的 USB（藍色 USB 還沒放進遊戲）
+static const char *const drawer_usb[3] = {"usb_red", "usb_blue", "usb_green"}; // 每個抽屜要用的 USB（藍色 USB 開局在物品欄）
+// 藍色抽屜裡躺著遙控器那顆電池（Battery 4，使用者 2026-12-18 要求），拿走了沒
+static bool drawer_battery_taken = false;
+static void draw_drawer_battery(const Rectangle &r); // 定義在 BatteryItem 後面
 
 // 抽屜櫃正面 a 裡第 k 個抽屜的上下範圍（畫圖和判斷點到哪個抽屜共用）
 static void
@@ -975,6 +1046,16 @@ draw_element_card(const Rectangle &r) {
 
 // 卡片在綠色抽屜（第 2 個）裡的位置：放在抽屜裡靠下面
 static Rectangle
+drawer_battery_area(const Rectangle &cabinet) {
+	// 藍色抽屜（第 1 層）底板中間，橫躺
+	float dy1, dy2;
+	drawer_span(cabinet, 1, dy1, dy2);
+	const float fx1 = cabinet.x1 + 6, fx2 = cabinet.x2 - 6, cx = (fx1 + fx2) / 2;
+	const float w = (fx2 - fx1) * 0.3f, h = w * 0.3f;
+	return Rectangle(cx - w / 2, dy2 - 5 - h, cx + w / 2, dy2 - 5);
+}
+
+static Rectangle
 element_card_area(const Rectangle &cabinet) {
 	float dy1, dy2;
 	drawer_span(cabinet, 2, dy1, dy2);
@@ -1014,6 +1095,7 @@ draw_drawer_cabinet(const Rectangle &a) {
 			draw_quad({fx1, fy1, fx1 + bi, fy1 + bi * 0.6f, fx1 + bi, fy2 - bi, fx1, fy2}, al_map_rgb(95, 62, 36), al_map_rgb(60, 40, 22), 1); // 左側板
 			if(k == 0) draw_lock_box(a); // 紅色抽屜裡放著密碼箱
 			if(k == 2 && element_card_item && !element_card_item->taken()) draw_element_card(element_card_area(a)); // 綠色抽屜裡放著卡片
+			if(k == 1 && !drawer_battery_taken) draw_drawer_battery(drawer_battery_area(a));                    // 藍色抽屜裡躺著一顆電池
 			// 門片：鉸鏈邊（fx2）不動，另一邊轉到右邊、靠近玩家所以看起來比較高；看到的是門的正面（斜的、變窄）
 			const float open_w = (fx2 - fx1) * 0.32f, grow = 5;
 			const float ex = fx2 + open_w, ey1 = fy1 - grow, ey2 = fy2 + grow;                          // 門的另一邊（原本在左邊、有把手和 USB 孔的那邊）
@@ -1225,6 +1307,11 @@ public:
 		if(drawer_open[2] && element_card_item && !element_card_item->taken() && q.overlap(element_card_area(cabinet))) {
 			element_card_item->pick_up(vm);  // 撿起綠色抽屜裡的卡片，順便打開卡片特寫
 			vm.open_popup(ItemId::element_card);
+			return false;
+		}
+		if(drawer_open[1] && !drawer_battery_taken && q.overlap(drawer_battery_area(cabinet))) {
+			drawer_battery_taken = true; // 撿起藍色抽屜裡的電池
+			vm.inventory.add(ItemId::battery4);
 			return false;
 		}
 		if(drawer_open[0] && lock_open && !lock_mirror_taken && q.overlap(lock_mirror_area(lock_box_area(cabinet)))) {
@@ -1626,6 +1713,9 @@ public:
 	}
 };
 
+static void
+draw_drawer_battery(const Rectangle &r) { BatteryItem::draw_battery(r, true); }
+
 // ---------------------------------------------------------------------------
 // 隔間門（隔間一、二之間）：要先點一下打開，再點一下才走過去；門往隔間一（第 1~4 面）那邊打開（使用者 2026-12-16 要求）
 // ---------------------------------------------------------------------------
@@ -1751,8 +1841,8 @@ public:
 
 // 遙控器背面的電池蓋打開了沒、裡面的電池拿走了沒（使用者 2026-12-18 要求）
 static bool remote_cover_open = false;
-// 遙控器電池座的兩個凹槽各裝了哪顆電池（空字串 = 空的；使用者 2026-12-18 要求兩個孔都能放）
-static std::string remote_slot[2] = {ItemId::battery4, ""};
+// 遙控器電池座的凹槽裝了哪顆電池（空字串 = 空的）。2026-12-18 使用者要求從兩個孔改成一個孔
+static std::string remote_slot = "";
 
 // 冷氣遙控器的特寫（物品欄點兩下）：點遙控器翻面；背面下半部是電池蓋，點電池蓋打開，
 // 裡面躺著一顆電池，點電池撿起來（Battery 4）；點遙控器外面關掉
@@ -1765,10 +1855,11 @@ public:
 		const Rectangle q(m.x, m.y, m.x, m.y);
 		if(!remote.overlap(q)) return true;
 		if(!back && power.overlap(q)) {
-			// 按電源鍵：兩顆電池都裝好、人在第 4 面（對著冷氣）才會開／關冷氣（使用者 2026-12-18 要求）
+			// 按電源鍵：電池裝好、人在第 4 面（對著冷氣）才會開／關冷氣（使用者 2026-12-18 要求）
 			// 條件不符就什麼都不顯示（使用者 2026-12-18 要求不要加 Nothing happens）
-			if(!remote_slot[0].empty() && !remote_slot[1].empty() && vm.current_id() == "R1_W") {
+			if(!remote_slot.empty() && vm.current_id() == "R1_W") {
 				ac_vent_open = !ac_vent_open;
+				if(ac_vent_open && ac_battery_state == 0) ac_battery_state = 1; // 冷氣裡的電池要掉下來了
 				if(ac_vent_open) vm.show_message("The air conditioner is on."); // 遙控器只留這一句（使用者 2026-12-18 要求）
 			}
 			return false;
@@ -1778,13 +1869,12 @@ public:
 			return false;
 		}
 		if(back && remote_cover_open) {
-			// 點有電池的凹槽：拿出那顆電池放進物品欄
-			for(int i = 0; i < 2; ++i)
-				if(!remote_slot[i].empty() && slot[i].overlap(q)) {
-					vm.inventory.add(remote_slot[i]);
-					remote_slot[i].clear();
-					return false;
-				}
+			// 點有電池的凹槽：拿出電池放進物品欄
+			if(!remote_slot.empty() && slot.overlap(q)) {
+				vm.inventory.add(remote_slot);
+				remote_slot.clear();
+				return false;
+			}
 			if(cover.overlap(q)) {
 				// 點電池座的其他地方（空的凹槽、邊框）：把電池蓋蓋回去
 				remote_cover_open = false;
@@ -1798,12 +1888,11 @@ public:
 	bool on_use(const Point &m, const std::string &item) override {
 		const Rectangle q(m.x, m.y, m.x, m.y);
 		if(!back || !remote_cover_open || !ItemId::is_battery(item)) return false;
-		for(int i = 0; i < 2; ++i)
-			if(remote_slot[i].empty() && slot[i].overlap(q)) {
-				vm.inventory.remove(item);
-				remote_slot[i] = item;
-				return true;
-			}
+		if(remote_slot.empty() && slot.overlap(q)) {
+			vm.inventory.remove(item);
+			remote_slot = item;
+			return true;
+		}
 		return false;
 	}
 protected:
@@ -1832,18 +1921,14 @@ protected:
 					al_draw_line(tcx - w * 0.2f, ly, tcx + w * 0.2f, ly, al_map_rgb(185, 185, 185), 2);
 				}
 			} else {
-				// 打開了：深色的電池座，兩條直的凹槽，左邊那條躺著一顆電池（拿走後是空的）
+				// 打開了：深色的電池座，中間一條直的凹槽（2026-12-18 使用者要求只有一個孔）
 				al_draw_filled_rectangle(cover.x1, cover.y1, cover.x2, cover.y2, al_map_rgb(55, 55, 58));
 				al_draw_rectangle(cover.x1, cover.y1, cover.x2, cover.y2, edge, 2);
-				const float cw = cover.x2 - cover.x1, ch = cover.y2 - cover.y1;
-				for(int i = 0; i < 2; ++i) {
-					const float sx = cover.x1 + cw * (0.12f + i * 0.46f);
-					al_draw_filled_rounded_rectangle(sx, cover.y1 + ch * 0.08f, sx + cw * 0.3f, cover.y2 - ch * 0.08f, 4, 4, al_map_rgb(35, 35, 38));
-				}
-				for(int i = 0; i < 2; ++i) {
-				const float bw = cw * 0.24f, bl = ch * 0.8f, bx = cover.x1 + cw * (0.15f + i * 0.46f), by = cover.y1 + ch * 0.1f;
-				slot[i] = Rectangle(bx, by, bx + bw, by + bl);
-				if(!remote_slot[i].empty()) {
+				const float cw = cover.x2 - cover.x1, ch = cover.y2 - cover.y1, ccx = (cover.x1 + cover.x2) / 2;
+				al_draw_filled_rounded_rectangle(ccx - cw * 0.15f, cover.y1 + ch * 0.08f, ccx + cw * 0.15f, cover.y2 - ch * 0.08f, 4, 4, al_map_rgb(35, 35, 38));
+				const float bw = cw * 0.24f, bl = ch * 0.8f, bx = ccx - bw / 2, by = cover.y1 + ch * 0.1f;
+				slot = Rectangle(bx, by, bx + bw, by + bl);
+				if(!remote_slot.empty()) {
 					// 電池直立：把橫躺的電池轉 90 度畫（正極朝上）
 					ALLEGRO_TRANSFORM T, old;
 					al_copy_transform(&old, al_get_current_transform());
@@ -1855,7 +1940,6 @@ protected:
 					BatteryItem::draw_battery(Rectangle(-bl / 2, -bw / 2, bl / 2, bw / 2), false);
 					al_use_transform(&old);
 				}
-				}
 			}
 		}
 	}
@@ -1863,7 +1947,18 @@ private:
 	ViewManager &vm;
 	PickupItem *battery;
 	bool back = false;
-	Rectangle remote, power, cover, slot[2];
+	Rectangle remote, power, cover, slot;
+};
+
+// 剪刀（使用者 2026-12-18 要求）：第 7 面書桌右邊抽屜裡撿的，物品欄不顯示名稱，用途還沒定
+class ScissorsItem : public PickupItem
+{
+public:
+	ScissorsItem() : PickupItem(ItemId::scissors, "", al_map_rgb(210, 45, 45)) {}
+	void draw_icon(const Rectangle &r) const override {
+		const float w = (r.x2 - r.x1) * 0.8f, h = w * 0.42f, cx = (r.x1 + r.x2) / 2, cy = (r.y1 + r.y2) / 2;
+		draw_scissors(Rectangle(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2));
+	}
 };
 
 // 純黑方塊（使用者 2026-12-18 要求）：魔方陣 B 格裡撿的，物品欄不顯示名稱
@@ -2932,6 +3027,8 @@ public:
 			return true;
 		}
 		if(item_id != ItemId::black_cube || exit_piece_on) return false;
+		// 只有點在星星那塊才吸上去（使用者 2026-12-18 要求），點門的其他地方什麼都不顯示
+		if(!m.overlap(exit_piece_rect(door.x1, door.y1, door.x2, door.y2))) return false;
 		vm.inventory.remove(item_id);
 		exit_piece_on = true;
 		return true;
@@ -3176,6 +3273,35 @@ build_room_views(ViewManager &VM) {
 		bear.painter = draw_teddy_bear;
 		bear.id = "teddy_bear";
 		VM.add_hotspot("R1_W", bear);
+		// 冷氣裡的電池：冷氣打開（特寫關掉、看得到房間）後，從出風口中間自由落下，橫躺在泰迪熊頭上；點它撿起來
+		ac_battery_state = 0;
+		const float blen = (float)(BatteryItem::length_h * (f.y2 - f.y1)), bth = blen * (float)BatteryItem::thick_ratio;
+		const float start_y = (float)f.y1 + 72;                          // 出風口（冷氣底面）的高度
+		const float rest_y = (float)(f.y2 - 130 + 130 * 0.085) - bth;    // 泰迪熊頭頂（兩耳中間）
+		Hotspot ab = make_hotspot(0, 0, 0, 0, "", "");
+		ab.area = Rectangle(cx - blen / 2 - 4, rest_y - 4, cx + blen / 2 + 4, rest_y + bth + 4);
+		ab.id = "ac_battery";
+		ab.painter = [&VM, cx, blen, bth, start_y, rest_y](const Rectangle &) {
+			if(ac_battery_state == 0 || ac_battery_state == 4) return;
+			if(ac_battery_state == 1) {
+				if(VM.popup_open()) return;                                  // 還在看遙控器特寫：等關掉再掉，玩家才看得到
+				ac_battery_state = 2;
+				ac_battery_fall_start = al_get_time();
+			}
+			float y = rest_y;
+			if(ac_battery_state == 2) {
+				const double t = al_get_time() - ac_battery_fall_start, g = 1800;   // 自由落體 y = y0 + g t^2 / 2（像素／秒²）
+				y = (float)(start_y + g * t * t / 2);
+				if(y >= rest_y) { y = rest_y; ac_battery_state = 3; }
+			}
+			BatteryItem::draw_battery(Rectangle(cx - blen / 2, y, cx + blen / 2, y + bth), false);
+		};
+		ab.on_click = [&VM]() {
+			if(ac_battery_state != 3) return;
+			ac_battery_state = 4;
+			VM.inventory.add(ItemId::battery);
+		};
+		VM.add_hotspot("R1_W", ab);
 	}
 
 	// 第 8 面牆（R2_W）：靠牆、稍微偏左放一張電腦桌（照使用者給的參考圖，另外加一個滑鼠）
@@ -3244,6 +3370,29 @@ build_room_views(ViewManager &VM) {
 		desk.painter = [R](const Rectangle &) { draw_study_desk(R); };
 		desk.id = "study_desk";
 		VM.add_hotspot("R2_S", desk);
+		// 書桌的兩個抽屜（使用者 2026-12-18 要求）：點抽屜拉開，再點抽屜正面推回去；右邊抽屜裡有剪刀，點了收進物品欄
+		study_drawer_open[0] = study_drawer_open[1] = false;
+		scissors_taken = false;
+		VM.add_item(std::make_unique<ScissorsItem>());
+		for(int k = 0; k < 2; ++k) {
+			const Rectangle d = study_drawer_rect(R, k);
+			Hotspot dr = make_hotspot(0, 0, 0, 0, "", "");
+			dr.area = Rectangle(d.x1 - 3, d.y1, d.x2 + 3, d.y2 + study_drawer_pull + 3);
+			dr.id = k == 0 ? "study_drawer_left" : "study_drawer_right";
+			dr.painter = [](const Rectangle &) {}; // 外觀由 draw_study_desk 畫
+			dr.on_click = [k]() { study_drawer_open[k] = !study_drawer_open[k]; };
+			VM.add_hotspot("R2_S", dr);
+		}
+		Hotspot sc = make_hotspot(0, 0, 0, 0, "", "");
+		sc.area = study_drawer_inside(R, 1);
+		sc.id = "study_scissors";
+		sc.painter = [](const Rectangle &) {}; // 外觀由 draw_study_desk 畫
+		sc.on_click = [&VM]() {
+			if(!study_drawer_open[1] || scissors_taken) { study_drawer_open[1] = !study_drawer_open[1]; return; } // 沒剪刀時跟點抽屜一樣
+			scissors_taken = true;
+			VM.inventory.add(ItemId::scissors);
+		};
+		VM.add_hotspot("R2_S", sc);
 
 		// 下層置物板頂面和紅線交界的牆上，一張藍色貼紙（原本是黑色正方形，使用者 2026-12-17 要求）：
 		// 拿著三角鏡點它，三角鏡的黑色面自動貼齊這個黑色正方形，站在置物板上（draw_pad7）
@@ -3316,6 +3465,11 @@ build_room_views(ViewManager &VM) {
 		usb->place("R1_E", VM.shelf_usb_area(true));
 		VM.add_item(std::move(usb));
 	}
+	// 藍色 USB（使用者 2026-12-18 要求）：先放在開局物品欄，用來打開第 3 面藍色抽屜
+	{
+		VM.add_item(std::make_unique<UsbItem>("usb_blue", "Blue USB", al_map_rgb(60, 120, 230), al_map_rgb(25, 55, 120), nullptr));
+		VM.inventory.add("usb_blue");
+	}
 	// 紅色 USB 上面那層放一個密碼櫃（使用者 2026-12-18 要求）：第 1、2 面都看得到，點了打開特寫轉密碼 308，裡面目前空的
 	VM.get_view("R1_N")->safe_right = true;
 	VM.get_view("R1_E")->safe_left = true;
@@ -3338,7 +3492,7 @@ build_room_views(ViewManager &VM) {
 		// 2026-12-18 再改：開局只放第一顆，Battery 2 不出現；總共 3 顆：開局、第 5 面上鎖櫃子（Battery 3）、遙控器背面（Battery 4）
 		for(int i = 0; i < 2; ++i) {
 			VM.add_item(std::make_unique<BatteryItem>(batteries[i].first, batteries[i].second)); // 沒有 place()，房間裡不會出現
-			if(i == 0) VM.inventory.add(batteries[i].first);
+			// 2026-12-18 再改：開局那顆（battery）不放物品欄，藏在第 4 面冷氣裡，冷氣打開掉到泰迪熊上（ac_battery 熱點）
 		}
 	}
 	// 感應磁扣（proposal 關卡五）：第 3 面雷射箱三顆燈都亮、箱子打開後在裡面拿
@@ -3359,12 +3513,12 @@ build_room_views(ViewManager &VM) {
 	{
 		// 遙控器的電池（Battery 4）：2026-12-18 使用者要求先拿出來放在開局物品欄，遙控器裡兩個凹槽都是空的
 		remote_cover_open = false;
-		remote_slot[0] = "";
-		remote_slot[1] = "";
+		remote_slot = "";
 		auto b4 = std::make_unique<BatteryItem>(ItemId::battery4, "Battery");
 		PickupItem *b4_ptr = b4.get();
 		VM.add_item(std::move(b4));
-		VM.inventory.add(ItemId::battery4);
+		// 2026-12-18 再改：不放開局物品欄，放在第 3 面藍色抽屜裡（DrawerCloseup 裡點來撿）
+		drawer_battery_taken = false;
 		VM.add_popup(ItemId::ac_remote, std::make_unique<AcRemoteCloseup>(VM, b4_ptr)); // 物品欄點兩下看遙控器特寫（可以翻面）
 	}
 	// 灰色 USB（使用者 2026-12-17 要求，顏色跟第一關魔方陣櫃子一樣的金屬灰）：一開始就在物品欄，用途還沒定
