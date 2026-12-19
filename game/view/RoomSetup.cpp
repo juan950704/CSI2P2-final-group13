@@ -8,6 +8,8 @@
 #include <memory>
 #include <algorithm>
 #include <functional>
+#include <map>
+#include <string>
 #include <allegro5/allegro.h>
 #include <allegro5/allegro_primitives.h>
 
@@ -94,37 +96,789 @@ draw_air_conditioner(const Rectangle &a) {
 }
 
 /**
- * @brief 坐著的泰迪熊（照使用者給的參考圖：粉米色、大頭、淺色嘴巴），塞在 a 這個範圍裡，屁股貼著 a 的下緣。
+ * @brief 坐著的泰迪熊（使用者 2026-12-18 要求重新設計一隻符合遊戲風格的）：正面坐著、左右對稱，
+ * 跟房間裡其他物件一樣是平塗色塊加細的深色外框。大頭、圓耳朵、淺色的嘴巴和肚子，兩手垂在身體兩側，
+ * 兩隻腳往前伸、腳掌朝玩家，脖子上綁一個紅色蝴蝶結。
+ * @details 每個部位用一圈控制點（設計座標，中線 x = 195）連成封閉的 Catmull-Rom 曲線，填色後沿同一條曲線描外框，
+ * 輪廓是滑順的線。等比例縮放塞進 a，左右置中，最下面貼著 a 的下緣。
  */
+// 用剪刀點泰迪熊（使用者 2026-12-18 要求）：熊被剪開了沒（眼睛變叉叉、肚子跑出棉花）、掉出來的藍色 USB 撿走了沒
+static bool teddy_cut = false, teddy_usb_taken = false;
+static constexpr float teddy_ref_x = 195, teddy_ref_bottom = 500; // 設計座標裡熊的中線、最下面
+static constexpr float teddy_ref_head_top = 40;                    // 中線上頭頂的高度（電池躺的地方）
+static constexpr float teddy_ref_hand_bottom = 414;                // 兩手最下面
+static float
+teddy_scale(const Rectangle &a) { return std::min((a.x2 - a.x1) / 360.0f, (a.y2 - a.y1) / 480.0f); }
+static void
+draw_teddy_bear_raw(const Rectangle &a) {
+	const float cx = (a.x1 + a.x2) / 2, s = teddy_scale(a);
+	auto X = [&](float px) { return cx + (px - teddy_ref_x) * s; };
+	auto Y = [&](float py) { return a.y2 - (teddy_ref_bottom - py) * s; };
+	const ALLEGRO_COLOR fur = al_map_rgb(176, 122, 78), light = al_map_rgb(232, 196, 152);
+	const ALLEGRO_COLOR pink = al_map_rgb(236, 160, 150), line = al_map_rgb(92, 58, 34), eye = al_map_rgb(40, 26, 18);
+	const ALLEGRO_COLOR bow = al_map_rgb(205, 55, 50), bow_dark = al_map_rgb(150, 35, 32);
+	const float lw = std::max(1.5f, 4 * s); // 外框粗細（跟其他物件差不多細）
+	// 一圈控制點 → 封閉的 Catmull-Rom 曲線（mirror：左右翻到中線另一邊）
+	auto curve = [&](const std::vector<float> &c, bool mirror) {
+		const int n = (int)c.size() / 2, seg = 10;
+		std::vector<float> out;
+		for(int i = 0; i < n; ++i) {
+			const float *p0 = &c[2 * ((i + n - 1) % n)], *p1 = &c[2 * i], *p2 = &c[2 * ((i + 1) % n)], *p3 = &c[2 * ((i + 2) % n)];
+			for(int k = 0; k < seg; ++k) {
+				const float t = (float)k / seg, t2 = t * t, t3 = t2 * t;
+				float v[2];
+				for(int d = 0; d < 2; ++d)
+					v[d] = 0.5f * (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 +
+						(-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3);
+				out.push_back(X(mirror ? 2 * teddy_ref_x - v[0] : v[0]));
+				out.push_back(Y(v[1]));
+			}
+		}
+		// al_draw_filled_polygon 要逆時針排的點：順時針就反過來
+		float area2 = 0;
+		for(size_t i = 0; i < out.size(); i += 2) {
+			const size_t j = (i + 2) % out.size();
+			area2 += out[i] * out[j + 1] - out[j] * out[i + 1];
+		}
+		if(area2 > 0)
+			for(size_t i = 0, j = out.size() - 2; i < j; i += 2, j -= 2) { std::swap(out[i], out[j]); std::swap(out[i + 1], out[j + 1]); }
+		return out;
+	};
+	auto part1 = [&](const std::vector<float> &pts, bool mirror, ALLEGRO_COLOR c, bool outline) {
+		const std::vector<float> v = curve(pts, mirror);
+		al_draw_filled_polygon(v.data(), (int)v.size() / 2, c);
+		if(outline) al_draw_polygon(v.data(), (int)v.size() / 2, ALLEGRO_LINE_JOIN_ROUND, line, lw, 1);
+	};
+	auto part = [&](std::initializer_list<float> pts, ALLEGRO_COLOR c, bool outline = true) { part1(pts, false, c, outline); };
+	auto pair = [&](std::initializer_list<float> pts, ALLEGRO_COLOR c, bool outline = true) { // 左右各一個
+		part1(pts, false, c, outline);
+		part1(pts, true, c, outline);
+	};
+	// 耳朵（內側粉紅），畫在頭後面
+	pair({82, 66, 104, 36, 140, 32, 162, 58, 150, 96, 112, 104}, fur);
+	pair({102, 70, 116, 50, 138, 50, 146, 68, 132, 88, 112, 88}, pink, false);
+	// 兩手（使用者 2026-12-18 要求）：粗細一致（沿一條中線往兩邊各推 21），從肩膀往下垂，外側比身體寬一點才看得出是手；
+	// 手臂頂端藏在身體裡，外側從肩膀弧線上（104, 258）順著往外下方長出來，肩膀的輪廓才平滑（使用者 2026-12-18 要求）
+	// 上半段在身體後面，到中間（arm_cut 以下）換成蓋在身體前面，手掌垂在腳旁邊
+	const std::initializer_list<float> arm = {122, 244, 140, 262, 122, 305, 110, 350, 104, 394, 82, 414, 62, 392, 66, 346, 80, 300, 104, 258};
+	constexpr float arm_cut = 286; // 腋下（手臂內側的線從這裡開始），使用者 2026-12-18 要求再提高（原本 318）
+	// 身體（肩膀加寬，使用者 2026-12-18 要求）、淺色肚子
+	const std::initializer_list<float> body = {195, 214, 262, 226, 296, 268, 302, 372, 272, 432, 195, 456, 118, 432, 88, 372, 94, 268, 128, 226};
+	// 手（後面那段）和身體共用一條外輪廓（使用者 2026-12-18 要求肩膀只留外面那條線）：
+	// 先把兩手和身體的外框都用兩倍粗畫好，再把它們的顏色填上去，裡面重疊的線就被蓋掉，只剩最外面一圈（粗細剛好 lw）
+	for(bool mirror : {false, true}) {
+		const std::vector<float> v = curve(arm, mirror);
+		al_draw_polygon(v.data(), (int)v.size() / 2, ALLEGRO_LINE_JOIN_ROUND, line, lw * 2, 1);
+	}
+	{
+		const std::vector<float> v = curve(body, false);
+		al_draw_polygon(v.data(), (int)v.size() / 2, ALLEGRO_LINE_JOIN_ROUND, line, lw * 2, 1);
+	}
+	pair(arm, fur, false);
+	part1(body, false, fur, false);
+	part({195, 284, 230, 302, 240, 360, 222, 408, 195, 418, 168, 408, 150, 360, 160, 302}, light, false);
+	{ // 下半段再畫一次，只畫 arm_cut 以下（用裁切範圍），蓋在身體前面
+		int ox, oy, ow, oh;
+		al_get_clipping_rectangle(&ox, &oy, &ow, &oh);
+		const int cy = (int)Y(arm_cut);
+		if(cy < oy + oh) {
+			al_set_clipping_rectangle(ox, std::max(oy, cy), ow, oy + oh - std::max(oy, cy));
+			pair(arm, fur);
+			al_set_clipping_rectangle(ox, oy, ow, oh);
+		}
+	}
+	if(teddy_cut) { // 剪開後肚子前面破一個洞，跑出一團白色棉花（先畫兩倍粗的外框再填色，只留外面一圈輪廓）
+		part({160, 352, 195, 336, 230, 352, 222, 372, 195, 378, 168, 372}, al_map_rgb(70, 44, 26));
+		const float cotton[][3] = {{176, 352, 20}, {200, 338, 23}, {224, 354, 19}, {208, 372, 21}, {184, 374, 19}, {196, 356, 22}};
+		const ALLEGRO_COLOR cot = al_map_rgb(250, 249, 244), cot_line = al_map_rgb(170, 165, 155);
+		for(const auto &c : cotton) al_draw_circle(X(c[0]), Y(c[1]), c[2] * s, cot_line, lw * 1.6f);
+		for(const auto &c : cotton) al_draw_filled_circle(X(c[0]), Y(c[1]), c[2] * s, cot);
+		al_draw_arc(X(190), Y(350), 9 * s, ALLEGRO_PI * 1.1f, ALLEGRO_PI * 0.6f, al_map_rgb(225, 222, 214), lw * 0.6f); // 棉花的皺褶
+		al_draw_arc(X(212), Y(366), 8 * s, ALLEGRO_PI * 1.2f, ALLEGRO_PI * 0.6f, al_map_rgb(225, 222, 214), lw * 0.6f);
+	}
+	// 兩隻往前伸的腳和腳掌
+	pair({108, 404, 160, 392, 188, 430, 182, 480, 142, 500, 96, 494, 74, 460, 84, 422}, fur);
+	pair({130, 428, 156, 438, 164, 466, 146, 488, 116, 488, 100, 466, 106, 438}, light);
+	pair({112, 426, 120, 418, 128, 426, 120, 434}, light); // 腳掌上的小肉球
+	// 頭、嘴巴
+	part({195, 40, 256, 52, 292, 100, 294, 160, 266, 210, 195, 232, 124, 210, 96, 160, 98, 100, 134, 52}, fur);
+	part({195, 150, 232, 160, 244, 188, 224, 212, 195, 218, 166, 212, 146, 188, 158, 160}, light);
+	// 臉頰淡淡的粉紅
+	pair({128, 170, 140, 164, 150, 172, 140, 180}, al_map_rgba(236 * 0.45f, 150 * 0.45f, 140 * 0.45f, 255 * 0.45f), false);
+	// 眼睛（左上一點白色反光）、鼻子、嘴巴
+	for(float ex : {160.0f, 230.0f}) {
+		if(teddy_cut) { // 剪開後眼睛變成叉叉
+			const float r = 9;
+			al_draw_line(X(ex - r), Y(132 - r), X(ex + r), Y(132 + r), eye, lw * 1.1f);
+			al_draw_line(X(ex - r), Y(132 + r), X(ex + r), Y(132 - r), eye, lw * 1.1f);
+			continue;
+		}
+		al_draw_filled_circle(X(ex), Y(132), 8.5f * s, eye);
+		al_draw_filled_circle(X(ex - 2.5f), Y(129), 2.8f * s, al_map_rgb(255, 255, 255));
+	}
+	part({180, 168, 195, 164, 210, 168, 204, 180, 195, 184, 186, 180}, eye, false);
+	al_draw_line(X(195), Y(184), X(195), Y(196), eye, lw * 0.8f);
+	al_draw_arc(X(185), Y(194), 10 * s, ALLEGRO_PI * 0.15f, ALLEGRO_PI * 0.75f, eye, lw * 0.8f);
+	al_draw_arc(X(205), Y(194), 10 * s, ALLEGRO_PI * 0.10f, ALLEGRO_PI * 0.75f, eye, lw * 0.8f);
+	// 脖子上的紅色蝴蝶結
+	part({195, 238, 166, 222, 152, 236, 156, 256, 170, 262, 195, 246}, bow);
+	part({195, 238, 224, 222, 238, 236, 234, 256, 220, 262, 195, 246}, bow);
+	part({186, 236, 204, 236, 208, 248, 195, 254, 182, 248}, bow_dark);
+}
+
+// 畫質（使用者 2026-12-18 要求調高）：先用 4 倍大小畫在一張暫存圖上，再用 mipmap + 線性濾鏡縮小貼上去，
+// 等於做了反鋸齒，外框和曲線的邊緣比較平滑。圖只在第一次（或大小變了）時畫一次
 static void
 draw_teddy_bear(const Rectangle &a) {
-	const float y1 = a.y1, w = a.x2 - a.x1, h = a.y2 - a.y1, cx = (a.x1 + a.x2) / 2;
-	const ALLEGRO_COLOR fur = al_map_rgb(214, 180, 170), light = al_map_rgb(240, 222, 212);
-	const ALLEGRO_COLOR inner = al_map_rgb(196, 150, 146), edge = al_map_rgb(150, 112, 104), dark = al_map_rgb(50, 32, 30);
-	auto blob = [&](float x, float y, float rx, float ry, ALLEGRO_COLOR c) {
-		al_draw_filled_ellipse(x, y, rx, ry, c);
-		al_draw_ellipse(x, y, rx, ry, edge, 1.5f);
+	constexpr int ss = 4;
+	static ALLEGRO_BITMAP *cache = nullptr;
+	static int cw = 0, ch = 0;
+	static bool cut = false; // 剪開後要重畫（眼睛、棉花）
+	const float pad = 4; // 外框會超出 a 一點點，留邊
+	const int w = (int)std::ceil((a.x2 - a.x1 + 2 * pad) * ss), h = (int)std::ceil((a.y2 - a.y1 + 2 * pad) * ss);
+	if(!cache || cw != w || ch != h || cut != teddy_cut) {
+		cut = teddy_cut;
+		if(cache) al_destroy_bitmap(cache);
+		const int old_flags = al_get_new_bitmap_flags();
+		al_set_new_bitmap_flags(ALLEGRO_MIN_LINEAR | ALLEGRO_MAG_LINEAR | ALLEGRO_MIPMAP);
+		cache = al_create_bitmap(w, h);
+		al_set_new_bitmap_flags(old_flags);
+		cw = w, ch = h;
+		if(!cache) { draw_teddy_bear_raw(a); return; }
+		ALLEGRO_BITMAP *old_target = al_get_target_bitmap();
+		ALLEGRO_TRANSFORM old_t;
+		al_copy_transform(&old_t, al_get_current_transform());
+		al_set_target_bitmap(cache);
+		al_clear_to_color(al_map_rgba(0, 0, 0, 0));
+		ALLEGRO_TRANSFORM t;
+		al_identity_transform(&t);
+		al_use_transform(&t);
+		draw_teddy_bear_raw(Rectangle(pad * ss, pad * ss, (pad + a.x2 - a.x1) * ss, (pad + a.y2 - a.y1) * ss));
+		al_set_target_bitmap(old_target);
+		al_use_transform(&old_t);
+	}
+	al_draw_scaled_bitmap(cache, 0, 0, w, h, a.x1 - pad, a.y1 - pad, (float)w / ss, (float)h / ss, 0);
+}
+
+/**
+ * @brief 第 8 面牆上的古典橢圓鏡（使用者 2026-12-18 要求，掛在牆上編號「8」的右下方，當背景裝飾、不能點）。
+ * @details 金色的橢圓外框（外圈、一圈小珠子、內圈）、上面一個貝殼形的頂飾和兩個捲草、下面一個小水滴形墜飾，
+ * 鏡面是淡淡的灰藍色，中間亮、邊緣暗，左上有兩道斜的反光。(cx, cy) 是鏡面中心，rx、ry 是鏡面的半徑。
+ */
+static void
+draw_oval_mirror_raw(float cx, float cy, float rx, float ry) {
+	const ALLEGRO_COLOR gold = al_map_rgb(204, 162, 74), gold_dark = al_map_rgb(122, 86, 34), gold_mid = al_map_rgb(166, 124, 50);
+	const ALLEGRO_COLOR gold_light = al_map_rgb(242, 212, 130);
+	const float fw = 0.24f * rx; // 外框的寬
+	// 牆上的影子
+	al_draw_filled_ellipse(cx + 5, cy + 7, rx + fw, ry + fw, al_map_rgba(0, 0, 0, 70));
+	// 上面的貝殼頂飾（畫在外框後面，下半被外框蓋住）
+	const float ty = cy - ry - fw;
+	al_draw_filled_pieslice(cx, ty + fw * 0.6f, fw * 1.7f, ALLEGRO_PI, ALLEGRO_PI, gold);
+	al_draw_arc(cx, ty + fw * 0.6f, fw * 1.7f, ALLEGRO_PI, ALLEGRO_PI, gold_dark, 1.5f);
+	for(int i = 1; i < 6; ++i) { // 貝殼的放射紋
+		const float a = ALLEGRO_PI + ALLEGRO_PI * i / 6;
+		al_draw_line(cx, ty + fw * 0.6f, cx + std::cos(a) * fw * 1.6f, ty + fw * 0.6f + std::sin(a) * fw * 1.6f, gold_dark, 1.2f);
+	}
+	for(int sgn = -1; sgn <= 1; sgn += 2) { // 兩邊的捲草
+		const float sx = cx + sgn * fw * 2.3f, sy = ty + fw * 0.9f;
+		al_draw_filled_circle(sx, sy, fw * 0.55f, gold);
+		al_draw_arc(sx, sy, fw * 0.55f, 0, ALLEGRO_PI * 2, gold_dark, 1.3f);
+		al_draw_arc(sx + sgn * fw * 0.1f, sy - fw * 0.05f, fw * 0.28f, sgn > 0 ? ALLEGRO_PI : 0, ALLEGRO_PI * 1.5f, gold_dark, 1.2f);
+	}
+	// 下面的水滴墜飾
+	const float by = cy + ry + fw;
+	al_draw_filled_triangle(cx - fw * 0.5f, by - fw * 0.3f, cx + fw * 0.5f, by - fw * 0.3f, cx, by + fw * 1.1f, gold);
+	al_draw_filled_circle(cx, by + fw * 0.95f, fw * 0.32f, gold);
+	al_draw_circle(cx, by + fw * 0.95f, fw * 0.32f, gold_dark, 1.2f);
+	// 外框：外圈、一圈小珠子、內圈
+	al_draw_filled_ellipse(cx, cy, rx + fw, ry + fw, gold);
+	al_draw_ellipse(cx, cy, rx + fw, ry + fw, gold_dark, 2);
+	al_draw_ellipse(cx, cy, rx + fw * 0.82f, ry + fw * 0.82f, gold_light, 1.5f);
+	const int beads = 40;
+	for(int i = 0; i < beads; ++i) {
+		const float a = ALLEGRO_PI * 2 * i / beads;
+		const float bx = cx + std::cos(a) * (rx + fw * 0.5f), byy = cy + std::sin(a) * (ry + fw * 0.5f);
+		al_draw_filled_circle(bx, byy, fw * 0.17f, gold_light);
+		al_draw_circle(bx, byy, fw * 0.17f, gold_mid, 0.8f);
+	}
+	al_draw_filled_ellipse(cx, cy, rx + fw * 0.2f, ry + fw * 0.2f, gold_mid);
+	al_draw_ellipse(cx, cy, rx + fw * 0.2f, ry + fw * 0.2f, gold_dark, 1.5f);
+	// 鏡面：中間亮、邊緣暗的漸層（三角形扇形，中心點和外圈不同顏色）
+	{
+		const int n = 64;
+		ALLEGRO_VERTEX v[n + 2];
+		v[0] = {cx - rx * 0.15f, cy - ry * 0.2f, 0, 0, 0, al_map_rgb(232, 242, 246)};
+		for(int i = 0; i <= n; ++i) {
+			const float a = ALLEGRO_PI * 2 * i / n;
+			v[i + 1] = {cx + std::cos(a) * rx, cy + std::sin(a) * ry, 0, 0, 0, al_map_rgb(168, 190, 200)};
+		}
+		al_draw_prim(v, nullptr, nullptr, 0, n + 2, ALLEGRO_PRIM_TRIANGLE_FAN);
+	}
+	al_draw_ellipse(cx, cy, rx, ry, gold_dark, 1.5f);
+	// 左上兩道斜的反光
+	al_draw_line(cx - rx * 0.55f, cy - ry * 0.15f, cx - rx * 0.1f, cy - ry * 0.62f, al_map_rgba(255, 255, 255, 190), rx * 0.09f);
+	al_draw_line(cx - rx * 0.5f, cy + ry * 0.12f, cx + rx * 0.05f, cy - ry * 0.5f, al_map_rgba(255, 255, 255, 120), rx * 0.04f);
+}
+
+/**
+ * @brief 古典的方形鏡（使用者 2026-12-18 要求第 4 面數字右下角那面改成方的）：金色的長方形外框（外圈、一圈小珠子、內圈），
+ * 四個角各一朵小圓花，上面一個貝殼形頂飾和兩個捲草，鏡面跟橢圓鏡一樣是中間亮、邊緣暗的灰藍色，左上兩道斜的反光。
+ * (cx, cy) 是鏡面中心，hw、hh 是鏡面的半寬、半高。
+ */
+static void
+draw_rect_mirror_raw(float cx, float cy, float hw, float hh) {
+	const ALLEGRO_COLOR gold = al_map_rgb(204, 162, 74), gold_dark = al_map_rgb(122, 86, 34), gold_mid = al_map_rgb(166, 124, 50);
+	const ALLEGRO_COLOR gold_light = al_map_rgb(242, 212, 130);
+	const float fw = 0.24f * hw; // 外框的寬（跟橢圓鏡一樣的比例）
+	const float x1 = cx - hw, y1 = cy - hh, x2 = cx + hw, y2 = cy + hh;
+	al_draw_filled_rectangle(x1 - fw + 5, y1 - fw + 7, x2 + fw + 5, y2 + fw + 7, al_map_rgba(0, 0, 0, 70)); // 牆上的影子
+	// 上面的貝殼頂飾和捲草（畫在外框後面）
+	const float ty = y1 - fw;
+	al_draw_filled_pieslice(cx, ty + fw * 0.6f, fw * 1.7f, ALLEGRO_PI, ALLEGRO_PI, gold);
+	al_draw_arc(cx, ty + fw * 0.6f, fw * 1.7f, ALLEGRO_PI, ALLEGRO_PI, gold_dark, 1.5f);
+	for(int i = 1; i < 6; ++i) {
+		const float a = ALLEGRO_PI + ALLEGRO_PI * i / 6;
+		al_draw_line(cx, ty + fw * 0.6f, cx + std::cos(a) * fw * 1.6f, ty + fw * 0.6f + std::sin(a) * fw * 1.6f, gold_dark, 1.2f);
+	}
+	for(int sgn = -1; sgn <= 1; sgn += 2) {
+		const float sx = cx + sgn * fw * 2.3f, sy = ty + fw * 0.6f;
+		al_draw_filled_circle(sx, sy, fw * 0.55f, gold);
+		al_draw_arc(sx, sy, fw * 0.55f, 0, ALLEGRO_PI * 2, gold_dark, 1.3f);
+		al_draw_arc(sx + sgn * fw * 0.1f, sy - fw * 0.05f, fw * 0.28f, sgn > 0 ? ALLEGRO_PI : 0, ALLEGRO_PI * 1.5f, gold_dark, 1.2f);
+	}
+	// 外框：外圈、一圈小珠子、內圈
+	al_draw_filled_rectangle(x1 - fw, y1 - fw, x2 + fw, y2 + fw, gold);
+	al_draw_rectangle(x1 - fw, y1 - fw, x2 + fw, y2 + fw, gold_dark, 2);
+	al_draw_rectangle(x1 - fw * 0.82f, y1 - fw * 0.82f, x2 + fw * 0.82f, y2 + fw * 0.82f, gold_light, 1.5f);
+	const float bx1 = x1 - fw * 0.5f, by1 = y1 - fw * 0.5f, bx2 = x2 + fw * 0.5f, by2 = y2 + fw * 0.5f, step = fw * 0.55f;
+	auto bead = [&](float x, float y) {
+		al_draw_filled_circle(x, y, fw * 0.17f, gold_light);
+		al_draw_circle(x, y, fw * 0.17f, gold_mid, 0.8f);
 	};
-	// 身體、肚子
-	blob(cx, y1 + 0.72f * h, 0.29f * w, 0.21f * h, fur);
-	al_draw_filled_ellipse(cx, y1 + 0.75f * h, 0.16f * w, 0.12f * h, light);
-	// 往前伸的兩隻腳和腳掌
-	for(int s = -1; s <= 1; s += 2) {
-		blob(cx + s * 0.23f * w, y1 + 0.92f * h, 0.16f * w, 0.08f * h, fur);
-		al_draw_filled_ellipse(cx + s * 0.29f * w, y1 + 0.92f * h, 0.065f * w, 0.055f * h, light);
+	const int nx = std::max(2, (int)((bx2 - bx1) / step)), ny = std::max(2, (int)((by2 - by1) / step));
+	for(int i = 0; i <= nx; ++i) { const float x = bx1 + (bx2 - bx1) * i / nx; bead(x, by1); bead(x, by2); }
+	for(int i = 1; i < ny; ++i) { const float y = by1 + (by2 - by1) * i / ny; bead(bx1, y); bead(bx2, y); }
+	al_draw_filled_rectangle(x1 - fw * 0.2f, y1 - fw * 0.2f, x2 + fw * 0.2f, y2 + fw * 0.2f, gold_mid);
+	al_draw_rectangle(x1 - fw * 0.2f, y1 - fw * 0.2f, x2 + fw * 0.2f, y2 + fw * 0.2f, gold_dark, 1.5f);
+	// 四個角的小圓花
+	for(float px : {x1 - fw * 0.5f, x2 + fw * 0.5f})
+		for(float py : {y1 - fw * 0.5f, y2 + fw * 0.5f}) {
+			al_draw_filled_circle(px, py, fw * 0.48f, gold);
+			al_draw_circle(px, py, fw * 0.48f, gold_dark, 1.3f);
+			al_draw_filled_circle(px, py, fw * 0.2f, gold_light);
+		}
+	// 鏡面：中間亮、邊緣暗（中心一個點、外圈沿著長方形一圈）
+	{
+		const ALLEGRO_COLOR in = al_map_rgb(232, 242, 246), out = al_map_rgb(168, 190, 200);
+		const float ccx = cx - hw * 0.15f, ccy = cy - hh * 0.2f;
+		ALLEGRO_VERTEX v[6] = {
+			{ccx, ccy, 0, 0, 0, in}, {x1, y1, 0, 0, 0, out}, {x2, y1, 0, 0, 0, out},
+			{x2, y2, 0, 0, 0, out}, {x1, y2, 0, 0, 0, out}, {x1, y1, 0, 0, 0, out},
+		};
+		al_draw_prim(v, nullptr, nullptr, 0, 6, ALLEGRO_PRIM_TRIANGLE_FAN);
 	}
-	// 抱在胸前的兩隻手
-	for(int s = -1; s <= 1; s += 2) blob(cx + s * 0.20f * w, y1 + 0.67f * h, 0.10f * w, 0.12f * h, fur);
-	// 耳朵（裡面粉一點）、大大的頭、淺色的嘴巴、鼻子、小眼睛
-	for(int s = -1; s <= 1; s += 2) {
-		blob(cx + s * 0.25f * w, y1 + 0.12f * h, 0.11f * w, 0.11f * w, fur);
-		al_draw_filled_circle(cx + s * 0.25f * w, y1 + 0.12f * h, 0.06f * w, inner);
+	// 鏡子裡一個淡淡的、模糊的手掌陰影（使用者 2026-12-18 要求）：先把整隻手用不透明的顏色畫在一張暫存圖上，再半透明地貼上去，
+	// 手指和手掌重疊的地方才不會比較深
+	{
+		const int bw = (int)std::ceil(hw * 2), bh = (int)std::ceil(hh * 2);
+		ALLEGRO_BITMAP *hand = al_create_bitmap(bw, bh);
+		if(hand) {
+			ALLEGRO_BITMAP *old_target = al_get_target_bitmap();
+			ALLEGRO_TRANSFORM old_t, t;
+			al_copy_transform(&old_t, al_get_current_transform());
+			al_set_target_bitmap(hand);
+			al_identity_transform(&t);
+			al_use_transform(&t);
+			al_clear_to_color(al_map_rgba(0, 0, 0, 0));
+			const float k = hw * 0.62f, hx = hw * 1.05f, hy = hh * 1.12f; // 手的大小、手掌中心（在暫存圖裡）
+			const ALLEGRO_COLOR c = al_map_rgb(255, 255, 255);
+			auto finger = [&](float x1, float y1, float x2, float y2, float th) {
+				al_draw_line(hx + x1 * k, hy + y1 * k, hx + x2 * k, hy + y2 * k, c, th * k);
+				al_draw_filled_circle(hx + x1 * k, hy + y1 * k, th * k / 2, c);
+				al_draw_filled_circle(hx + x2 * k, hy + y2 * k, th * k / 2, c);
+			};
+			al_draw_filled_ellipse(hx, hy + 0.08f * k, 0.4f * k, 0.46f * k, c);         // 手掌
+			finger(-0.27f, -0.2f, -0.36f, -0.78f, 0.17f);                                 // 食指
+			finger(-0.09f, -0.24f, -0.12f, -0.92f, 0.18f);                                // 中指
+			finger(0.09f, -0.22f, 0.13f, -0.86f, 0.17f);                                  // 無名指
+			finger(0.26f, -0.15f, 0.37f, -0.64f, 0.15f);                                  // 小指
+			finger(-0.33f, 0.18f, -0.72f, -0.16f, 0.2f);                                  // 大拇指
+			finger(0, 0.42f, 0, 0.7f, 0.5f);                                              // 一點點手腕
+			al_set_target_bitmap(old_target);
+			al_use_transform(&old_t);
+			const float ox = cx - hw * 1.05f + hw * 0.1f, oy = cy - hh * 1.12f + hh * 0.15f; // 手掌中心在鏡面偏右下
+			// 模糊：同一隻手往周圍兩圈不同方向各偏一點點、很淡地貼很多次，疊起來中間比較深、邊緣慢慢變淡（使用者要求再淡、再模糊一點）
+			const float A = 0.022f;
+			auto put = [&](float dx, float dy) {
+				al_draw_tinted_bitmap(hand, al_map_rgba_f(0.1f * A, 0.12f * A, 0.15f * A, A), ox + dx, oy + dy, 0);
+			};
+			put(0, 0);
+			for(float r : {k * 0.035f, k * 0.075f})
+				for(int i = 0; i < 8; ++i) put(std::cos(ALLEGRO_PI * i / 4 + r) * r, std::sin(ALLEGRO_PI * i / 4 + r) * r);
+			al_destroy_bitmap(hand);
+		}
 	}
-	blob(cx, y1 + 0.33f * h, 0.31f * w, 0.25f * h, fur);
-	blob(cx, y1 + 0.41f * h, 0.14f * w, 0.09f * h, light);
-	al_draw_filled_ellipse(cx, y1 + 0.38f * h, 0.045f * w, 0.028f * h, dark);
-	al_draw_line(cx, y1 + 0.40f * h, cx, y1 + 0.44f * h, dark, 1.5f);
-	for(int s = -1; s <= 1; s += 2) al_draw_filled_circle(cx + s * 0.11f * w, y1 + 0.31f * h, 2.8f, dark);
+	al_draw_rectangle(x1, y1, x2, y2, gold_dark, 1.5f);
+	al_draw_line(cx - hw * 0.6f, cy - hh * 0.1f, cx - hw * 0.1f, cy - hh * 0.65f, al_map_rgba(255, 255, 255, 190), hw * 0.09f);
+	al_draw_line(cx - hw * 0.55f, cy + hh * 0.15f, cx + hw * 0.05f, cy - hh * 0.55f, al_map_rgba(255, 255, 255, 120), hw * 0.04f);
+}
+
+// 畫質：跟泰迪熊一樣先用 4 倍大小畫在暫存圖上再縮小（反鋸齒）。每種大小、樣式各存一張，只畫一次
+// raw(中心 x, 中心 y, 放大倍數) 要畫在 (cx, cy) 周圍 ±hw、±hh 的範圍裡
+static void
+draw_wall_mirror_cached(const std::string &key, float cx, float cy, float hw, float hh,
+	const std::function<void(float, float, float)> &raw) {
+	constexpr int ss = 4;
+	static std::map<std::string, ALLEGRO_BITMAP *> caches;
+	const int w = (int)std::ceil(hw * 2 * ss), h = (int)std::ceil(hh * 2 * ss);
+	ALLEGRO_BITMAP *&cache = caches[key];
+	if(!cache) {
+		const int old_flags = al_get_new_bitmap_flags();
+		al_set_new_bitmap_flags(ALLEGRO_MIN_LINEAR | ALLEGRO_MAG_LINEAR | ALLEGRO_MIPMAP);
+		cache = al_create_bitmap(w, h);
+		al_set_new_bitmap_flags(old_flags);
+		if(!cache) { raw(cx, cy, 1); return; }
+		ALLEGRO_BITMAP *old_target = al_get_target_bitmap();
+		ALLEGRO_TRANSFORM old_t, t;
+		al_copy_transform(&old_t, al_get_current_transform());
+		al_set_target_bitmap(cache);
+		al_clear_to_color(al_map_rgba(0, 0, 0, 0));
+		al_identity_transform(&t);
+		al_use_transform(&t);
+		raw(hw * ss, hh * ss, ss);
+		al_set_target_bitmap(old_target);
+		al_use_transform(&old_t);
+	}
+	al_draw_scaled_bitmap(cache, 0, 0, w, h, cx - hw, cy - hh, hw * 2, hh * 2, 0);
+}
+
+static void
+draw_oval_mirror(float cx, float cy, float rx, float ry) {
+	const float hw = rx * 1.45f + 8, hh = ry + rx * 0.24f * 3.2f + 8; // 外框、頂飾、墜飾、影子都包進去
+	draw_wall_mirror_cached("oval" + std::to_string((int)rx) + "x" + std::to_string((int)ry), cx, cy, hw, hh,
+		[rx, ry](float x, float y, float s) { draw_oval_mirror_raw(x, y, rx * s, ry * s); });
+}
+
+/**
+ * @brief 古典的方形空畫框（使用者 2026-12-18 要求，第 3 面數字右邊，裡面沒有畫）：只畫金色的框，中間是空的、看得到後面的壁紙。
+ * @details 框分三圈（外圈金色、一圈小珠子、內圈深一點的斜面），四個角各一朵小圓花、四邊中間各一個小葉飾；
+ * 框裡面的上緣和左緣有一點陰影，看起來框是有厚度的。(cx, cy) 是中心，hi 是中間空洞的半邊長，fw 是框寬。
+ */
+static void
+draw_empty_frame_raw(float cx, float cy, float hx, float hy, float fw) {
+	// hx、hy：中間空洞的半寬、半高（第 3 面是正方形，第 2 面掛名畫是長方形）
+	const ALLEGRO_COLOR gold = al_map_rgb(204, 162, 74), gold_dark = al_map_rgb(122, 86, 34), gold_mid = al_map_rgb(166, 124, 50);
+	const ALLEGRO_COLOR gold_light = al_map_rgb(242, 212, 130);
+	// 一圈框（四個梯形，角是斜接的）：內緣離中心 (hx + a, hy + a)、外緣 (hx + b, hy + b)
+	auto ring = [&](float a, float b, float dx, float dy, ALLEGRO_COLOR c) {
+		const float X1 = cx + dx, Y1 = cy + dy, ax = hx + a, ay = hy + a, bx = hx + b, by = hy + b;
+		const float q[4][8] = {
+			{X1 - bx, Y1 - by, X1 + bx, Y1 - by, X1 + ax, Y1 - ay, X1 - ax, Y1 - ay},
+			{X1 + bx, Y1 - by, X1 + bx, Y1 + by, X1 + ax, Y1 + ay, X1 + ax, Y1 - ay},
+			{X1 + bx, Y1 + by, X1 - bx, Y1 + by, X1 - ax, Y1 + ay, X1 + ax, Y1 + ay},
+			{X1 - bx, Y1 + by, X1 - bx, Y1 - by, X1 - ax, Y1 - ay, X1 - ax, Y1 + ay},
+		};
+		for(const auto &v : q) {
+			al_draw_filled_triangle(v[0], v[1], v[2], v[3], v[4], v[5], c);
+			al_draw_filled_triangle(v[0], v[1], v[4], v[5], v[6], v[7], c);
+		}
+	};
+	auto rect = [&](float off, ALLEGRO_COLOR c, float t) { al_draw_rectangle(cx - hx - off, cy - hy - off, cx + hx + off, cy + hy + off, c, t); };
+	ring(0, fw, 5, 7, al_map_rgba(0, 0, 0, 70));          // 牆上的影子
+	ring(0, fw * 0.35f, 0, 0, al_map_rgba(0, 0, 0, 60));  // 框裡面一圈淡淡的陰影（框的厚度）
+	ring(fw * 0.2f, fw, 0, 0, gold);                      // 外圈
+	ring(0, fw * 0.2f, 0, 0, gold_mid);                   // 內圈斜面
+	rect(fw, gold_dark, 2);
+	rect(fw * 0.82f, gold_light, 1.5f);
+	rect(fw * 0.2f, gold_dark, 1.3f);
+	rect(0, gold_dark, 1.5f);
+	// 一圈小珠子（在外圈中間）
+	const float bx = hx + fw * 0.6f, by = hy + fw * 0.6f, step = fw * 0.5f;
+	auto bead = [&](float x, float y) {
+		al_draw_filled_circle(x, y, fw * 0.12f, gold_light);
+		al_draw_circle(x, y, fw * 0.12f, gold_mid, 0.8f);
+	};
+	const int nx = std::max(4, (int)(2 * bx / step)), ny = std::max(4, (int)(2 * by / step));
+	for(int i = 0; i <= nx; ++i) { const float x = cx - bx + 2 * bx * i / nx; bead(x, cy - by); bead(x, cy + by); }
+	for(int i = 1; i < ny; ++i) { const float y = cy - by + 2 * by * i / ny; bead(cx - bx, y); bead(cx + bx, y); }
+	// 四邊中間的小葉飾
+	for(int d = 0; d < 4; ++d) {
+		const bool vert = d % 2 == 1; // 左右兩邊
+		const float px = cx + (d == 1 ? bx : d == 3 ? -bx : 0), py = cy + (d == 0 ? -by : d == 2 ? by : 0);
+		const float rx = vert ? fw * 0.3f : fw * 0.55f, ry = vert ? fw * 0.55f : fw * 0.3f;
+		al_draw_filled_ellipse(px, py, rx, ry, gold);
+		al_draw_ellipse(px, py, rx, ry, gold_dark, 1.2f);
+		al_draw_filled_circle(px, py, fw * 0.14f, gold_light);
+	}
+	// 四個角的小圓花
+	for(float px : {cx - bx, cx + bx})
+		for(float py : {cy - by, cy + by}) {
+			al_draw_filled_circle(px, py, fw * 0.42f, gold);
+			al_draw_circle(px, py, fw * 0.42f, gold_dark, 1.3f);
+			for(int i = 0; i < 6; ++i) {
+				const float a = ALLEGRO_PI * 2 * i / 6;
+				al_draw_filled_circle(px + std::cos(a) * fw * 0.22f, py + std::sin(a) * fw * 0.22f, fw * 0.09f, gold_light);
+			}
+			al_draw_filled_circle(px, py, fw * 0.1f, gold_dark);
+		}
+}
+
+static void
+draw_empty_frame(float cx, float cy, float hx, float hy, float fw) {
+	draw_wall_mirror_cached("frame" + std::to_string((int)hx) + "x" + std::to_string((int)hy) + "x" + std::to_string((int)fw), cx, cy,
+		hx + fw + 10, hy + fw + 10, [hx, hy, fw](float x, float y, float s) { draw_empty_frame_raw(x, y, hx * s, hy * s, fw * s); });
+}
+
+/**
+ * @brief 破掉的古典橢圓鏡（使用者 2026-12-18 要求，第 6 面數字左下角）：跟其他鏡子不同樣式的銅框
+ * （外圈、一圈斜紋的麻繩紋、內圈，上面一束月桂葉頂飾，下面一顆小橡實墜飾，銅上有一點綠色銅鏽），
+ * 鏡面幾乎碎光了，露出深色的木頭背板，只剩四片碎鏡還卡在框邊上，碎片上還有幾道裂縫。
+ */
+static void
+draw_broken_oval_mirror_raw(float cx, float cy, float rx, float ry) {
+	const ALLEGRO_COLOR bronze = al_map_rgb(176, 112, 62), dark = al_map_rgb(86, 50, 26), mid = al_map_rgb(138, 84, 44);
+	const ALLEGRO_COLOR light = al_map_rgb(224, 164, 104), patina = al_map_rgba(60, 98, 84, 150);
+	const float fw = 0.22f * rx;
+	auto pt = [&](float a, float k, float &x, float &y) { x = cx + std::cos(a) * rx * k; y = cy + std::sin(a) * ry * k; };
+	al_draw_filled_ellipse(cx + 5, cy + 7, rx + fw, ry + fw, al_map_rgba(0, 0, 0, 70)); // 牆上的影子
+	// 下面的小橡實墜飾
+	const float by = cy + ry + fw * 1.05f;
+	al_draw_filled_ellipse(cx, by + fw * 0.35f, fw * 0.32f, fw * 0.45f, mid);
+	al_draw_ellipse(cx, by + fw * 0.35f, fw * 0.32f, fw * 0.45f, dark, 1.2f);
+	al_draw_filled_ellipse(cx, by, fw * 0.4f, fw * 0.22f, bronze);
+	al_draw_ellipse(cx, by, fw * 0.4f, fw * 0.22f, dark, 1.2f);
+	// 外框：外圈、麻繩紋、內圈
+	al_draw_filled_ellipse(cx, cy, rx + fw, ry + fw, bronze);
+	al_draw_ellipse(cx, cy, rx + fw, ry + fw, dark, 2);
+	al_draw_ellipse(cx, cy, rx + fw * 0.85f, ry + fw * 0.85f, light, 1.2f);
+	{
+		const int n = std::max(24, (int)((rx + ry) * 0.5f));
+		for(int i = 0; i < n; ++i) {
+			const float a = ALLEGRO_PI * 2 * i / n, a2 = a + ALLEGRO_PI * 2 / n * 0.9f;
+			float x1, y1, x2, y2;
+			pt(a, 1 + fw * 0.25f / rx, x1, y1);
+			pt(a2, 1 + fw * 0.7f / rx, x2, y2);
+			al_draw_line(x1, y1, x2, y2, dark, 1.4f);
+		}
+	}
+	al_draw_ellipse(cx, cy, rx + fw * 0.22f, ry + fw * 0.22f, dark, 1.2f);
+	// 幾塊綠色銅鏽
+	for(float a : {2.4f, 4.0f, 5.6f, 0.9f}) {
+		float x, y;
+		pt(a, 1 + fw * 0.5f / rx, x, y);
+		al_draw_filled_ellipse(x, y, fw * 0.35f, fw * 0.2f, patina);
+	}
+	// 上面的月桂葉頂飾（一束往兩邊張開的葉子，中間一個小圓結），畫在外框前面、坐在框的上緣
+	const float ty = cy - ry - fw * 1.3f;
+	for(int sgn = -1; sgn <= 1; sgn += 2)
+		for(int k = 0; k < 4; ++k) {
+			const float a = -ALLEGRO_PI / 2 + sgn * (0.35f + k * 0.32f), d = fw * (0.9f + k * 0.35f);
+			const float lx = cx + std::cos(a) * d, ly = ty + fw * 0.6f + std::sin(a) * d * 0.7f;
+			ALLEGRO_TRANSFORM t, old;
+			al_copy_transform(&old, al_get_current_transform());
+			al_identity_transform(&t);
+			al_rotate_transform(&t, a + ALLEGRO_PI / 2);
+			al_translate_transform(&t, lx, ly);
+			al_compose_transform(&t, &old);
+			al_use_transform(&t);
+			al_draw_filled_ellipse(0, 0, fw * 0.28f, fw * 0.6f, bronze);
+			al_draw_ellipse(0, 0, fw * 0.28f, fw * 0.6f, dark, 1.2f);
+			al_draw_line(0, -fw * 0.5f, 0, fw * 0.5f, mid, 1);
+			al_use_transform(&old);
+		}
+	al_draw_filled_circle(cx, ty + fw * 0.5f, fw * 0.4f, bronze);
+	al_draw_circle(cx, ty + fw * 0.5f, fw * 0.4f, dark, 1.3f);
+	al_draw_filled_circle(cx - fw * 0.1f, ty + fw * 0.4f, fw * 0.13f, light);
+	// 背板：深色木頭，幾條直的木紋
+	al_draw_filled_ellipse(cx, cy, rx, ry, al_map_rgb(54, 40, 30));
+	for(int k = -3; k <= 3; ++k) {
+		const float x = cx + rx * 0.25f * k, hy = ry * std::sqrt(std::max(0.0f, 1 - (0.25f * k) * (0.25f * k)));
+		al_draw_line(x, cy - hy + 2, x, cy + hy - 2, al_map_rgb(44, 32, 24), 1.2f);
+	}
+	// 剩下的四片碎鏡：沿著框邊的一段弧 + 往中間的鋸齒狀斷口
+	struct Shard { float a1, a2; std::vector<std::pair<float, float>> inner; }; // inner：(角度, 半徑比例)，從 a2 往回到 a1
+	const Shard shards[4] = {
+		{3.30f, 4.55f, {{4.40f, 0.55f}, {4.05f, 0.30f}, {3.75f, 0.50f}, {3.45f, 0.42f}}},
+		{5.75f, 6.80f, {{6.55f, 0.62f}, {6.20f, 0.45f}, {5.95f, 0.70f}}},
+		{1.20f, 2.05f, {{1.95f, 0.72f}, {1.62f, 0.52f}, {1.35f, 0.78f}}},
+		{2.55f, 2.95f, {{2.85f, 0.80f}, {2.70f, 0.68f}}},
+	};
+	for(const Shard &sh : shards) {
+		std::vector<float> xs, ys;
+		for(int k = 0; k <= 8; ++k) { float x, y; pt(sh.a1 + (sh.a2 - sh.a1) * k / 8, 1, x, y); xs.push_back(x); ys.push_back(y); }
+		for(const auto &q : sh.inner) { float x, y; pt(q.first, q.second, x, y); xs.push_back(x); ys.push_back(y); }
+		float mx = 0, my = 0;
+		for(size_t k = 0; k < xs.size(); ++k) { mx += xs[k]; my += ys[k]; }
+		mx /= xs.size(); my /= ys.size();
+		const ALLEGRO_COLOR edge = al_map_rgb(170, 192, 202), center = al_map_rgb(222, 234, 240);
+		std::vector<ALLEGRO_VERTEX> v;
+		v.push_back({mx, my, 0, 0, 0, center});
+		for(size_t k = 0; k <= xs.size(); ++k) v.push_back({xs[k % xs.size()], ys[k % ys.size()], 0, 0, 0, edge});
+		al_draw_prim(v.data(), nullptr, nullptr, 0, (int)v.size(), ALLEGRO_PRIM_TRIANGLE_FAN);
+		for(size_t k = 0; k < xs.size(); ++k) {
+			const size_t n2 = (k + 1) % xs.size();
+			al_draw_line(xs[k], ys[k], xs[n2], ys[n2], al_map_rgb(92, 108, 116), 1.3f);
+		}
+		// 碎片上的一道反光和一道裂縫
+		al_draw_line(mx * 0.6f + xs[2] * 0.4f, my * 0.6f + ys[2] * 0.4f, mx * 0.7f + xs[6] * 0.3f, my * 0.7f + ys[6] * 0.3f,
+			al_map_rgba(255, 255, 255, 170), rx * 0.03f);
+		al_draw_line(xs[4], ys[4], mx * 0.5f + xs.back() * 0.5f, my * 0.5f + ys.back() * 0.5f, al_map_rgb(92, 108, 116), 1);
+	}
+	al_draw_ellipse(cx, cy, rx, ry, dark, 1.5f);
+}
+
+static void
+draw_broken_oval_mirror(float cx, float cy, float rx, float ry) {
+	const float hw = rx * 1.45f + 8, hh = ry + rx * 0.22f * 3.4f + 8;
+	draw_wall_mirror_cached("broken" + std::to_string((int)rx) + "x" + std::to_string((int)ry), cx, cy, hw, hh,
+		[rx, ry](float x, float y, float s) { draw_broken_oval_mirror_raw(x, y, rx * s, ry * s); });
+}
+
+/**
+ * @brief 木頭畫框（使用者 2026-12-18 要求，第 3 面的海盜船長畫用）：四邊是斜接的木條，上、左兩邊受光比較亮，下、右兩邊比較暗，
+ * 每邊有幾條順著木條方向的木紋，內緣一圈深色的凹邊。(cx, cy) 是中心，hx、hy 是畫的半寬、半高，fw 是框寬。
+ */
+static void
+draw_wood_frame_raw(float cx, float cy, float hx, float hy, float fw) {
+	const ALLEGRO_COLOR dark = al_map_rgb(62, 36, 18);
+	const ALLEGRO_COLOR side_col[4] = {al_map_rgb(150, 96, 54), al_map_rgb(112, 68, 36), al_map_rgb(100, 60, 30), al_map_rgb(138, 86, 46)}; // 上、右、下、左
+	const float ax = hx, ay = hy, bx = hx + fw, by = hy + fw;
+	const float q[4][8] = {
+		{cx - bx, cy - by, cx + bx, cy - by, cx + ax, cy - ay, cx - ax, cy - ay},
+		{cx + bx, cy - by, cx + bx, cy + by, cx + ax, cy + ay, cx + ax, cy - ay},
+		{cx + bx, cy + by, cx - bx, cy + by, cx - ax, cy + ay, cx + ax, cy + ay},
+		{cx - bx, cy + by, cx - bx, cy - by, cx - ax, cy - ay, cx - ax, cy + ay},
+	};
+	al_draw_filled_rectangle(cx - bx + 5, cy - by + 7, cx + bx + 5, cy + by + 7, al_map_rgba(0, 0, 0, 70)); // 牆上的影子
+	for(int d = 0; d < 4; ++d) {
+		const float *v = q[d];
+		al_draw_filled_triangle(v[0], v[1], v[2], v[3], v[4], v[5], side_col[d]);
+		al_draw_filled_triangle(v[0], v[1], v[4], v[5], v[6], v[7], side_col[d]);
+		// 木紋：在木條上幾條平行於邊、長短不一的線
+		for(int k = 1; k <= 4; ++k) {
+			const float t = k / 5.0f, j = (k % 2) * 0.12f;
+			const float x1 = v[0] + (v[6] - v[0]) * t, y1 = v[1] + (v[7] - v[1]) * t;
+			const float x2 = v[2] + (v[4] - v[2]) * t, y2 = v[3] + (v[5] - v[3]) * t;
+			al_draw_line(x1 + (x2 - x1) * (0.12f + j), y1 + (y2 - y1) * (0.12f + j), x1 + (x2 - x1) * (0.88f - j), y1 + (y2 - y1) * (0.88f - j),
+				al_map_rgba(40, 22, 10, 60), 1);
+		}
+		al_draw_line(v[0], v[1], v[4], v[5], dark, 1.2f); // 斜接的縫
+	}
+	al_draw_rectangle(cx - bx, cy - by, cx + bx, cy + by, dark, 2);
+	al_draw_rectangle(cx - bx + fw * 0.15f, cy - by + fw * 0.15f, cx + bx - fw * 0.15f, cy + by - fw * 0.15f, al_map_rgba(60, 46, 34, 60), 1.2f);
+	al_draw_rectangle(cx - ax - fw * 0.12f, cy - ay - fw * 0.12f, cx + ax + fw * 0.12f, cy + ay + fw * 0.12f, dark, fw * 0.24f); // 內緣的凹邊
+}
+
+/*
+ * 各種樣式的裝飾鏡（使用者 2026-12-18 要求在牆上還空的地方隨機加上不同樣式的鏡子，都是背景、不能點）。
+ * 每種都用 4 倍大小畫在暫存圖上再縮小（draw_wall_mirror_cached），r 是鏡面的半徑（或半寬）。
+ */
+// 凸多邊形的頂點（n 邊、半徑 r、轉 rot）
+static std::vector<float>
+mirror_poly(float cx, float cy, int n, float r, float rot) {
+	std::vector<float> v;
+	for(int i = 0; i < n; ++i) {
+		const float a = rot + ALLEGRO_PI * 2 * i / n;
+		v.push_back(cx + std::cos(a) * r);
+		v.push_back(cy + std::sin(a) * r);
+	}
+	return v;
+}
+// 填滿凸多邊形（從中心畫扇形，不用管頂點順序），可以給中心和邊緣不同顏色做漸層
+static void
+mirror_fill(const std::vector<float> &v, float mx, float my, ALLEGRO_COLOR in, ALLEGRO_COLOR out) {
+	std::vector<ALLEGRO_VERTEX> vs;
+	vs.push_back({mx, my, 0, 0, 0, in});
+	for(size_t k = 0; k <= v.size() / 2; ++k) vs.push_back({v[(2 * k) % v.size()], v[(2 * k + 1) % v.size()], 0, 0, 0, out});
+	al_draw_prim(vs.data(), nullptr, nullptr, 0, (int)vs.size(), ALLEGRO_PRIM_TRIANGLE_FAN);
+}
+static void
+mirror_outline(const std::vector<float> &v, ALLEGRO_COLOR c, float th) {
+	al_draw_polygon(v.data(), (int)v.size() / 2, ALLEGRO_LINE_JOIN_ROUND, c, th, 1);
+}
+// 鏡面：中間亮、邊緣暗，左上兩道斜的反光（反光在中心 0.56r 以內，任何凸的鏡面都包得住）
+static void
+mirror_glass(const std::vector<float> &v, float cx, float cy, float r) {
+	mirror_fill(v, cx - r * 0.15f, cy - r * 0.2f, al_map_rgb(232, 242, 246), al_map_rgb(168, 190, 200));
+	al_draw_line(cx - r * 0.55f, cy - r * 0.05f, cx - r * 0.1f, cy - r * 0.55f, al_map_rgba(190, 190, 190, 190), r * 0.08f);
+	al_draw_line(cx - r * 0.42f, cy + r * 0.12f, cx + r * 0.05f, cy - r * 0.4f, al_map_rgba(120, 120, 120, 120), r * 0.035f);
+}
+static const ALLEGRO_COLOR mg_gold = al_map_rgb(204, 162, 74), mg_gold_dark = al_map_rgb(122, 86, 34), mg_gold_light = al_map_rgb(242, 212, 130);
+
+// 太陽鏡：圓鏡外面一圈長短交錯的金色光芒，長的尖端有小金珠
+static void
+draw_sunburst_mirror_raw(float cx, float cy, float r) {
+	al_draw_filled_circle(cx + 5, cy + 7, r * 1.25f, al_map_rgba(0, 0, 0, 60));
+	for(int i = 0; i < 32; ++i) {
+		const float a = ALLEGRO_PI * 2 * i / 32, L = r * (i % 2 == 0 ? 1.9f : 1.5f), w = r * (i % 2 == 0 ? 0.09f : 0.06f);
+		const float ca = std::cos(a), sa = std::sin(a), bx = cx + ca * r * 1.1f, by = cy + sa * r * 1.1f;
+		al_draw_filled_triangle(bx - sa * w, by + ca * w, bx + sa * w, by - ca * w, cx + ca * L, cy + sa * L, mg_gold);
+		al_draw_triangle(bx - sa * w, by + ca * w, bx + sa * w, by - ca * w, cx + ca * L, cy + sa * L, mg_gold_dark, 0.8f);
+		if(i % 2 == 0) {
+			al_draw_filled_circle(cx + ca * L, cy + sa * L, r * 0.07f, mg_gold_light);
+			al_draw_circle(cx + ca * L, cy + sa * L, r * 0.07f, mg_gold_dark, 0.8f);
+		}
+	}
+	al_draw_filled_circle(cx, cy, r * 1.18f, mg_gold);
+	al_draw_circle(cx, cy, r * 1.18f, mg_gold_dark, 1.5f);
+	al_draw_circle(cx, cy, r * 1.09f, mg_gold_light, 1.5f);
+	mirror_glass(mirror_poly(cx, cy, 64, r, 0), cx, cy, r);
+	al_draw_circle(cx, cy, r, mg_gold_dark, 1.5f);
+}
+// 八角銀框鏡：外圈銀色、斜面一圈比較亮，斜面上有從角落拉到內角的稜線
+static void
+draw_octagon_mirror_raw(float cx, float cy, float r) {
+	const float rot = ALLEGRO_PI / 8;
+	const ALLEGRO_COLOR dark = al_map_rgb(88, 92, 100);
+	const std::vector<float> o = mirror_poly(cx, cy, 8, r * 1.32f, rot), b = mirror_poly(cx, cy, 8, r * 1.16f, rot), g = mirror_poly(cx, cy, 8, r, rot);
+	mirror_fill(mirror_poly(cx + 5, cy + 7, 8, r * 1.32f, rot), cx + 5, cy + 7, al_map_rgba(0, 0, 0, 60), al_map_rgba(0, 0, 0, 60));
+	mirror_fill(o, cx, cy, al_map_rgb(184, 188, 196), al_map_rgb(184, 188, 196));
+	mirror_fill(b, cx, cy, al_map_rgb(222, 225, 232), al_map_rgb(205, 208, 216));
+	for(size_t k = 0; k < o.size(); k += 2) {
+		al_draw_line(o[k], o[k + 1], g[k], g[k + 1], dark, 1);
+		al_draw_filled_circle(o[k] * 0.88f + g[k] * 0.12f, o[k + 1] * 0.88f + g[k + 1] * 0.12f, r * 0.045f, al_map_rgb(240, 242, 246));
+	}
+	mirror_outline(o, dark, 1.8f);
+	mirror_outline(b, al_map_rgb(150, 154, 162), 1);
+	mirror_glass(g, cx, cy, r);
+	mirror_outline(g, dark, 1.5f);
+}
+// 拱形木框鏡：下面方、上面半圓的拱門形，深胡桃木框，頂端一塊淺色木雕拱心石
+static std::vector<float>
+arch_pts(float cx, float cy, float hw, float hh, float d) {
+	std::vector<float> v = {cx - hw - d, cy + hh + d, cx + hw + d, cy + hh + d};
+	const float acy = cy - hh + hw;
+	for(int i = 0; i <= 32; ++i) {
+		const float a = -ALLEGRO_PI * i / 32;
+		v.push_back(cx + std::cos(a) * (hw + d));
+		v.push_back(acy + std::sin(a) * (hw + d));
+	}
+	return v;
+}
+static void
+draw_arch_mirror_raw(float cx, float cy, float hw, float hh) {
+	const ALLEGRO_COLOR dark = al_map_rgb(54, 32, 16);
+	const float d = hw * 0.3f;
+	mirror_fill(arch_pts(cx + 5, cy + 7, hw, hh, d), cx + 5, cy + 7, al_map_rgba(0, 0, 0, 60), al_map_rgba(0, 0, 0, 60));
+	const std::vector<float> o = arch_pts(cx, cy, hw, hh, d), m = arch_pts(cx, cy, hw, hh, d * 0.55f), g = arch_pts(cx, cy, hw, hh, 0);
+	mirror_fill(o, cx, cy, al_map_rgb(96, 58, 32), al_map_rgb(96, 58, 32));
+	mirror_fill(m, cx, cy, al_map_rgb(134, 86, 50), al_map_rgb(118, 74, 42));
+	mirror_outline(o, dark, 1.8f);
+	mirror_outline(m, dark, 1);
+	mirror_glass(g, cx, cy, hw);
+	mirror_outline(g, dark, 1.5f);
+	const float ty = cy - hh - d; // 拱心石
+	const std::vector<float> ks = {cx - hw * 0.16f, ty - hw * 0.12f, cx + hw * 0.16f, ty - hw * 0.12f, cx + hw * 0.1f, ty + d * 1.1f, cx - hw * 0.1f, ty + d * 1.1f};
+	mirror_fill(ks, cx, ty + d * 0.4f, al_map_rgb(176, 124, 76), al_map_rgb(150, 102, 60));
+	mirror_outline(ks, dark, 1.3f);
+	// 兩邊底下各一個小木頭托座
+	for(int sgn = -1; sgn <= 1; sgn += 2) {
+		const float x = cx + sgn * (hw + d * 0.5f), y = cy + hh + d;
+		al_draw_filled_rectangle(x - d * 0.6f, y, x + d * 0.6f, y + d * 0.5f, al_map_rgb(118, 74, 42));
+		al_draw_rectangle(x - d * 0.6f, y, x + d * 0.6f, y + d * 0.5f, dark, 1.2f);
+	}
+}
+// 六角鐵框鏡：黑色鐵框，六個角有銀色鉚釘，上面兩條細鍊子掛在一個小鉤子上
+static void
+draw_hexagon_mirror_raw(float cx, float cy, float r) {
+	const std::vector<float> o = mirror_poly(cx, cy, 6, r * 1.25f, 0), b = mirror_poly(cx, cy, 6, r * 1.12f, 0), g = mirror_poly(cx, cy, 6, r, 0);
+	const ALLEGRO_COLOR iron = al_map_rgb(44, 44, 50), chain = al_map_rgb(70, 70, 78);
+	const float hx = cx, hy = cy - r * 1.62f;
+	for(int k : {2, 1}) { // 上面兩個角（-120°、-60° 那兩個點 = 第 4、5 個頂點）
+		const float x = o[(k + 3) * 2], y = o[(k + 3) * 2 + 1];
+		for(int i = 0; i < 7; ++i) { // 一節一節的小鍊環
+			const float t = (i + 0.5f) / 7;
+			al_draw_ellipse(x + (hx - x) * t, y + (hy - y) * t, r * 0.04f, r * 0.06f, chain, 1.2f);
+		}
+	}
+	al_draw_filled_circle(hx, hy, r * 0.07f, al_map_rgb(150, 150, 158));
+	mirror_fill(mirror_poly(cx + 5, cy + 7, 6, r * 1.25f, 0), cx + 5, cy + 7, al_map_rgba(0, 0, 0, 60), al_map_rgba(0, 0, 0, 60));
+	mirror_fill(o, cx, cy, iron, iron);
+	mirror_fill(b, cx, cy, al_map_rgb(72, 72, 80), al_map_rgb(62, 62, 70));
+	mirror_outline(o, al_map_rgb(20, 20, 24), 1.8f);
+	const std::vector<float> rv = mirror_poly(cx, cy, 6, r * 1.185f, 0);
+	for(size_t k = 0; k < rv.size(); k += 2) {
+		al_draw_filled_circle(rv[k], rv[k + 1], r * 0.055f, al_map_rgb(196, 198, 204));
+		al_draw_circle(rv[k], rv[k + 1], r * 0.055f, al_map_rgb(30, 30, 34), 0.8f);
+	}
+	mirror_glass(g, cx, cy, r);
+	mirror_outline(g, al_map_rgb(20, 20, 24), 1.5f);
+}
+// 舷窗鏡：像船上的圓窗，厚厚的黃銅框，一圈八顆螺栓
+static void
+draw_porthole_mirror_raw(float cx, float cy, float r) {
+	const ALLEGRO_COLOR dark = al_map_rgb(96, 62, 20);
+	al_draw_filled_circle(cx + 5, cy + 7, r * 1.36f, al_map_rgba(0, 0, 0, 60));
+	al_draw_filled_circle(cx, cy, r * 1.36f, al_map_rgb(192, 142, 60));
+	al_draw_circle(cx, cy, r * 1.36f, dark, 1.8f);
+	al_draw_circle(cx, cy, r * 1.28f, al_map_rgb(232, 190, 110), 1.3f);
+	al_draw_filled_circle(cx, cy, r * 1.12f, al_map_rgb(150, 106, 40));
+	al_draw_circle(cx, cy, r * 1.12f, dark, 1.3f);
+	for(int i = 0; i < 8; ++i) {
+		const float a = ALLEGRO_PI * 2 * i / 8 + ALLEGRO_PI / 8, x = cx + std::cos(a) * r * 1.24f, y = cy + std::sin(a) * r * 1.24f;
+		al_draw_filled_circle(x, y, r * 0.065f, al_map_rgb(226, 184, 104));
+		al_draw_circle(x, y, r * 0.065f, dark, 0.9f);
+		al_draw_line(x - r * 0.04f, y, x + r * 0.04f, y, dark, 0.8f);
+	}
+	mirror_glass(mirror_poly(cx, cy, 64, r, 0), cx, cy, r);
+	al_draw_circle(cx, cy, r, dark, 1.5f);
+}
+// 威尼斯鏡：整個都是玻璃做的，外圈一片片玻璃花瓣、一圈雕花的玻璃邊，最上面一顆玻璃水滴
+static void
+draw_venetian_mirror_raw(float cx, float cy, float r) {
+	const ALLEGRO_COLOR petal = al_map_rgb(204, 222, 232), edge = al_map_rgb(116, 146, 162), shine = al_map_rgb(244, 250, 252);
+	al_draw_filled_circle(cx + 5, cy + 7, r * 1.45f, al_map_rgba(0, 0, 0, 50));
+	al_draw_filled_circle(cx, cy - r * 1.66f, r * 0.16f, petal); // 頂上的玻璃水滴
+	al_draw_circle(cx, cy - r * 1.66f, r * 0.16f, edge, 1.1f);
+	al_draw_filled_triangle(cx - r * 0.12f, cy - r * 1.6f, cx + r * 0.12f, cy - r * 1.6f, cx, cy - r * 1.95f, petal);
+	al_draw_line(cx - r * 0.12f, cy - r * 1.6f, cx, cy - r * 1.95f, edge, 1.1f);
+	al_draw_line(cx + r * 0.12f, cy - r * 1.6f, cx, cy - r * 1.95f, edge, 1.1f);
+	for(int i = 0; i < 16; ++i) {
+		const float a = ALLEGRO_PI * 2 * i / 16 - ALLEGRO_PI / 2;
+		const float big = i % 2 == 0, rr = r * (big ? 0.2f : 0.12f), d = r * (big ? 1.27f : 1.36f);
+		const float x = cx + std::cos(a) * d, y = cy + std::sin(a) * d;
+		al_draw_filled_circle(x, y, rr, petal);
+		al_draw_circle(x, y, rr, edge, 1.1f);
+		al_draw_filled_circle(x - rr * 0.3f, y - rr * 0.3f, rr * 0.3f, shine);
+	}
+	al_draw_filled_circle(cx, cy, r * 1.12f, al_map_rgb(186, 206, 218));
+	al_draw_circle(cx, cy, r * 1.12f, edge, 1.3f);
+	for(int i = 0; i < 24; ++i) { // 玻璃邊上的雕花（一圈小斜線）
+		const float a = ALLEGRO_PI * 2 * i / 24;
+		al_draw_line(cx + std::cos(a) * r * 1.02f, cy + std::sin(a) * r * 1.02f, cx + std::cos(a + 0.12f) * r * 1.1f,
+			cy + std::sin(a + 0.12f) * r * 1.1f, shine, 1.2f);
+	}
+	mirror_glass(mirror_poly(cx, cy, 64, r, 0), cx, cy, r);
+	al_draw_circle(cx, cy, r, edge, 1.3f);
+}
+
+// 依樣式名稱畫一面鏡子（中心 cx, cy，r 是鏡面半徑；拱形鏡的 r 是半寬、r2 是半高）
+static void
+draw_style_mirror(const char *style, float cx, float cy, float r, float r2 = 0) {
+	const std::string st = style;
+	const std::string key = st + std::to_string((int)r) + "x" + std::to_string((int)r2);
+	if(st == "sunburst")
+		draw_wall_mirror_cached(key, cx, cy, r * 2.05f + 8, r * 2.05f + 8, [r](float x, float y, float s) { draw_sunburst_mirror_raw(x, y, r * s); });
+	else if(st == "octagon")
+		draw_wall_mirror_cached(key, cx, cy, r * 1.36f + 8, r * 1.36f + 8, [r](float x, float y, float s) { draw_octagon_mirror_raw(x, y, r * s); });
+	else if(st == "arch")
+		draw_wall_mirror_cached(key, cx, cy, r * 1.4f + 8, r2 + r * 0.55f + 8, [r, r2](float x, float y, float s) { draw_arch_mirror_raw(x, y, r * s, r2 * s); });
+	else if(st == "hexagon")
+		draw_wall_mirror_cached(key, cx, cy, r * 1.3f + 8, r * 1.72f + 8, [r](float x, float y, float s) { draw_hexagon_mirror_raw(x, y, r * s); });
+	else if(st == "porthole")
+		draw_wall_mirror_cached(key, cx, cy, r * 1.4f + 8, r * 1.4f + 8, [r](float x, float y, float s) { draw_porthole_mirror_raw(x, y, r * s); });
+	else if(st == "venetian")
+		draw_wall_mirror_cached(key, cx, cy, r * 1.62f + 8, r * 2.0f + 8, [r](float x, float y, float s) { draw_venetian_mirror_raw(x, y, r * s); });
+	else if(st == "oval")
+		draw_oval_mirror(cx, cy, r, r2);
+}
+
+static void
+draw_rect_mirror(float cx, float cy, float w2, float h2) {
+	const float hw = w2 * 1.6f + 8, hh = h2 + w2 * 0.24f * 3.2f + 8;
+	draw_wall_mirror_cached("rect" + std::to_string((int)w2) + "x" + std::to_string((int)h2), cx, cy, hw, hh,
+		[w2, h2](float x, float y, float s) { draw_rect_mirror_raw(x, y, w2 * s, h2 * s); });
 }
 
 /**
@@ -157,6 +911,85 @@ struct RoomProjection
 };
 
 static void draw_scaled_text(float x, float y, float h, ALLEGRO_COLOR color, const char *text); // 定義在下面
+
+/**
+ * @brief 第 6 面牆正中央靠牆放的一張皮沙發（使用者 2026-12-18 要求，當背景、不能點）：深咖啡色皮革、拉扣（椅背上一格格的釦子和菱形摺痕），
+ * 兩邊是捲起來的扶手，椅墊兩塊，底下四支短木腳。椅背頂端的高度 = 層架從下數第三片木板（第二格的頂），扶手和椅墊照比例。
+ */
+static constexpr double sofa_u1 = 0.31, sofa_u2 = 0.69, sofa_t = 0.72;         // 左右範圍、往玩家這邊的深度（使用者 2026-12-18 要求椅墊和扶手再出來，0.2 → 0.36 → 0.72）
+static constexpr double sofa_back_h = 0.03 + (2.0 / 3.0 - 0.03) * 2 / 4;        // 椅背頂：層架第三片木板
+static constexpr double sofa_arm_h = 0.25, sofa_seat_h = 0.165, sofa_leg_h = 0.03;
+static void
+draw_sofa(const RoomProjection &R) {
+	const ALLEGRO_COLOR leather = al_map_rgb(122, 60, 36), top = al_map_rgb(152, 82, 50), dark = al_map_rgb(88, 42, 25);
+	const ALLEGRO_COLOR line = al_map_rgb(52, 24, 14), button = al_map_rgb(58, 27, 15), shine = al_map_rgba(60, 54, 49, 60); // 半透明的淡色反光（allegro 是預乘 alpha，顏色要先乘上 alpha）
+	const double u1 = sofa_u1, u2 = sofa_u2, aw = 0.045, tb = 0.055, tf = sofa_t; // aw：扶手寬，tb：椅背厚
+	auto fq = [&](double t, double ua, double ub, double h1, double h2, ALLEGRO_COLOR c) { draw_quad(R.front_quad(t, ua, ub, h1, h2), c, line, 1.5f); };
+	auto tq = [&](double ta, double tz, double ua, double ub, double h, ALLEGRO_COLOR c) { draw_quad(R.floor_quad(ta, tz, ua, ub, h), c, line, 1.5f); };
+	// 椅背：頂面、正面，正面上兩排拉扣和菱形摺痕，頂端一道反光
+	tq(0, tb, u1 + aw * 0.5, u2 - aw * 0.5, sofa_back_h, top);
+	fq(tb, u1 + aw * 0.5, u2 - aw * 0.5, sofa_seat_h, sofa_back_h, leather);
+	{
+		const int cols = 8;
+		const double rows[2] = {sofa_seat_h + (sofa_back_h - sofa_seat_h) * 0.4, sofa_seat_h + (sofa_back_h - sofa_seat_h) * 0.75};
+		for(int r = 0; r < 2; ++r)
+			for(int c = 0; c <= cols; ++c) {
+				const double u = u1 + aw + (u2 - u1 - 2 * aw) * (c + (r == 0 ? 0.5 : 0)) / cols;
+				if(u > u2 - aw) continue;
+				float x, y;
+				R.at(tb, u, rows[r], x, y);
+				// 往上下相鄰的釦子畫摺痕（菱形）
+				for(int d = -1; d <= 1; d += 2) {
+					const double un = u + d * (u2 - u1 - 2 * aw) * 0.5 / cols;
+					if(un < u1 + aw || un > u2 - aw) continue;
+					float x2, y2;
+					R.at(tb, un, rows[1 - r], x2, y2);
+					al_draw_line(x, y, x2, y2, dark, 1.2f);
+				}
+				al_draw_filled_circle(x, y, 2.6f, button);
+				al_draw_filled_circle(x - 0.6f, y - 0.6f, 0.9f, al_map_rgba(90, 77, 70, 90));
+			}
+		float ax, ay, bx, by;
+		R.at(tb, u1 + aw, sofa_back_h - 0.012, ax, ay);
+		R.at(tb, u2 - aw, sofa_back_h - 0.012, bx, by);
+		al_draw_line(ax, ay, bx, by, shine, 3);
+	}
+	// 底座的正面（比較暗）、兩塊椅墊（頂面 + 正面）
+	fq(tf - 0.01, u1 + aw, u2 - aw, sofa_leg_h + 0.005, sofa_seat_h - 0.065, dark);
+	const double mid = (u1 + u2) / 2;
+	for(int k = 0; k < 2; ++k) {
+		const double ua = k == 0 ? u1 + aw : mid, ub = k == 0 ? mid : u2 - aw;
+		tq(tb, tf - 0.012, ua, ub, sofa_seat_h, top);
+		fq(tf - 0.012, ua, ub, sofa_seat_h - 0.065, sofa_seat_h, leather);
+		float x1, y1, x2, y2;
+		R.at(tb + 0.02, ua + 0.015, sofa_seat_h, x1, y1);
+		R.at(tb + 0.02, ub - 0.015, sofa_seat_h, x2, y2);
+		al_draw_line(x1, y1 + 3, x2, y2 + 3, shine, 3); // 椅墊上的反光
+	}
+	// 兩邊的扶手：頂面、朝房間中間那面、正面（上面捲起來，畫一個圓弧的捲邊）
+	for(int side = 0; side < 2; ++side) {
+		const double ua = side == 0 ? u1 : u2 - aw, ub = side == 0 ? u1 + aw : u2, u_in = side == 0 ? ub : ua;
+		tq(0, tf, ua, ub, sofa_arm_h, top);
+		std::vector<float> in(8);
+		R.at(tb, u_in, sofa_arm_h, in[0], in[1]); R.at(tf, u_in, sofa_arm_h, in[2], in[3]);
+		R.at(tf, u_in, sofa_seat_h, in[4], in[5]); R.at(tb, u_in, sofa_seat_h, in[6], in[7]);
+		draw_quad(in, dark, line, 1.5f);
+		fq(tf, ua, ub, sofa_leg_h, sofa_arm_h, leather);
+		float cx, cy, ex, ey;
+		R.at(tf, (ua + ub) / 2, sofa_arm_h - 0.035, cx, cy);
+		R.at(tf, ub, sofa_arm_h - 0.035, ex, ey);
+		const float rr = (ex - cx) * 0.8f;
+		al_draw_filled_circle(cx, cy, rr, top);
+		al_draw_circle(cx, cy, rr, line, 1.5f);
+		al_draw_arc(cx, cy, rr * 0.55f, -ALLEGRO_PI * 0.2f, ALLEGRO_PI * 1.4f, dark, 1.3f); // 捲邊的漩渦
+		al_draw_filled_circle(cx, cy, 1.8f, button);
+	}
+	// 前面兩支短木腳
+	for(double u : {u1 + 0.012, u2 - 0.022}) {
+		std::vector<float> q = R.front_quad(tf, u, u + 0.01, 0, sofa_leg_h);
+		draw_quad(q, al_map_rgb(70, 45, 28), line, 1);
+	}
+}
 
 // 第 1 面（R1_N）魔方陣櫃子正下方的開放式架子（使用者 2026-12-18 草圖 IMG_0221；同一天改成米色、三層）：靠牆放在地上，
 // 有頂板、底板、中間兩片層板（三格）、左右側板、背板，前面是開的。架子上放 10 個藍色小方塊，正面分別寫 0~9，亂序擺放
@@ -566,7 +1399,9 @@ draw_study_desk(const RoomProjection &R) {
 		if(!study_drawer_open[k]) { al_draw_filled_circle(cx, cy, 3.5f, al_map_rgb(70, 50, 35)); continue; }
 		// 拉開的抽屜（使用者 2026-12-18 要求）：原本的位置變成深色的洞，抽屜往玩家這邊拉出來，
 		// 從上面看得到抽屜裡面的底板（右邊抽屜放著剪刀），正面跟著往下移、近一點所以左右寬一點
-		const Rectangle d = study_drawer_rect(R, k);
+		const Rectangle dr = study_drawer_rect(R, k);
+		// 先轉成 float：draw_quad 的座標是 float，直接用 Rectangle 的 double 會出現 narrowing conversion 警告
+		const struct { float x1, y1, x2, y2; } d{float(dr.x1), float(dr.y1), float(dr.x2), float(dr.y2)};
 		const float p = study_drawer_pull, o = 3;
 		al_draw_filled_rectangle(d.x1 + 1, d.y1 + 1, d.x2 - 1, d.y2 - 1, al_map_rgb(45, 30, 18));
 		draw_quad({d.x1 + 2, d.y1 + 4, d.x2 - 2, d.y1 + 4, d.x2 + o, d.y1 + p, d.x1 - o, d.y1 + p}, al_map_rgb(190, 140, 88), edge, 1.5f); // 底板
@@ -853,10 +1688,11 @@ static ALLEGRO_COLOR tri_mirror_edge() { return al_map_rgb(70, 90, 105); }
  */
 static void
 draw_pad7(const Rectangle &sq, float shelf_y) {
-	// 牆上的藍色三角形貼紙（使用者 2026-12-17 要求，原本是黑色正方形）：尖端朝上，寬高和原本的正方形一樣；
-	// 整張貼在牆上，底邊往上移，不碰到置物板。白色細邊、左邊一道淡淡的反光。三角鏡一樣貼在這裡
+	// 藍色三角形貼紙（使用者 2026-12-17 要求，原本是黑色正方形）：2026-12-18 改成平貼在第二層置物板的台面上。
+	// 寬度和原本一樣，尖端朝牆、底邊靠前緣；平放在台面上看起來是壓扁的（高度只有台面深度 16 像素裡的 10 像素）。
+	// 白色細邊、左邊一道淡淡的反光。三角鏡一樣放在這裡
 	{
-		const float lift = 4, bx1 = sq.x1, bx2 = sq.x2, by = sq.y2 - lift, ty = sq.y1 - lift, cx = (sq.x1 + sq.x2) / 2;
+		const float bx1 = sq.x1, bx2 = sq.x2, by = shelf_y + 13, ty = shelf_y + 3, cx = (sq.x1 + sq.x2) / 2;
 		al_draw_filled_triangle(bx1, by, bx2, by, cx, ty, al_map_rgb(45, 110, 215));
 		al_draw_triangle(bx1, by, bx2, by, cx, ty, al_map_rgb(235, 242, 255), 1.5f);
 		al_draw_line(cx - (cx - bx1) * 0.3f, ty + (by - ty) * 0.35f, cx - (cx - bx1) * 0.6f, ty + (by - ty) * 0.75f,
@@ -917,8 +1753,11 @@ draw_locked_cabinet(const Rectangle &a) {
 		const float dep = 10;
 		al_draw_filled_rectangle(ix1, dy1, ix2, dy2, inside);
 		draw_quad({ix1, dy1, ix2, dy1, ix2 - dep, dy1 + 7, ix1 + dep, dy1 + 7}, board, edge, 1);
-		draw_quad({ix1, dy1, ix1 + dep, dy1 + 7, ix1 + dep, dy2 - 5, ix1, dy2}, board, edge, 1);
-		draw_quad({ix2, dy1, ix2 - dep, dy1 + 7, ix2 - dep, dy2 - 5, ix2, dy2}, board, edge, 1);
+		const float fd = 13; // 底板看起來的深度（使用者 2026-12-18 要求底板看得到、比背板深）
+		draw_quad({ix1, dy1, ix1 + dep, dy1 + 7, ix1 + dep, dy2 - fd, ix1, dy2}, board, edge, 1);
+		draw_quad({ix2, dy1, ix2 - dep, dy1 + 7, ix2 - dep, dy2 - fd, ix2, dy2}, board, edge, 1);
+		// 放東西的底板：比裡面的背板深一點
+		draw_quad({ix1, dy2, ix2, dy2, ix2 - dep, dy2 - fd, ix1 + dep, dy2 - fd}, al_map_rgb(58, 42, 25), edge, 1);
 		al_draw_filled_rectangle(mid - 2, dy1 + 7, mid + 2, dy2, board);
 		al_draw_rectangle(mid - 2, dy1 + 7, mid + 2, dy2, edge, 1);
 	}
@@ -938,17 +1777,28 @@ draw_locked_cabinet(const Rectangle &a) {
 		al_draw_filled_triangle(hx, hy - 1, hx - 2, hy + 4.5f, hx + 2, hy + 4.5f, al_map_rgb(25, 25, 28));
 	}
 	front_posts();
-	// 打開的門：鉸鏈在櫃子外側，門板往前、往外轉開，外緣比較低（照使用者 2026-12-18 草圖）
-	const float ow = W * 0.38f, top_drop = Hc * 0.52f, bot_drop = Hc * 0.46f;
-	if(cabinet5_left_open)
-		draw_quad({x1 - 3, y1 + 2, x1 - 3 - ow, y1 + top_drop, x1 - 3 - ow, top_y2 + bot_drop, x1 - 3, top_y2}, door, edge, 1.5f);
-	if(cabinet5_right_open)
-		draw_quad({x2 + 3, y1 + 2, x2 + 3 + ow, y1 + top_drop, x2 + 3 + ow, top_y2 + bot_drop, x2 + 3, top_y2}, door, edge, 1.5f);
+	// 打開的門：鉸鏈在櫃子外側，門板往前、往外轉開（使用者 2026-12-18 要求）：寬度是原本（W * 0.38）的一半，
+	// 上下緣都接近水平（外緣只往下一點點），門板有一點漸層，越靠近櫃子（鉸鏈那邊）越深
+	const float ow = W * 0.19f, top_drop = Hc * 0.03f, bot_drop = Hc * 0.07f;
+	const ALLEGRO_COLOR door_dark = al_map_rgb(0xC8 * 0.8f, 0xA2 * 0.8f, 0x7A * 0.8f);
+	auto open_door = [&](float hx, float sgn) { // hx：鉸鏈的 x，sgn：往左 -1、往右 +1
+		const float ox = hx + sgn * ow;
+		ALLEGRO_VERTEX v[4] = {
+			{hx, y1 + 2, 0, 0, 0, door_dark},
+			{ox, y1 + 2 + top_drop, 0, 0, 0, door},
+			{ox, top_y2 + bot_drop, 0, 0, 0, door},
+			{hx, top_y2, 0, 0, 0, door_dark},
+		};
+		al_draw_prim(v, nullptr, nullptr, 0, 4, ALLEGRO_PRIM_TRIANGLE_FAN);
+		draw_quad({hx, y1 + 2, ox, y1 + 2 + top_drop, ox, top_y2 + bot_drop, hx, top_y2}, al_map_rgba(0, 0, 0, 0), edge, 1.5f);
+	};
+	if(cabinet5_left_open) open_door(x1 - 3, -1);
+	if(cabinet5_right_open) open_door(x2 + 3, +1);
 }
 
 // 第 3 面抽屜櫃：三個抽屜（0 紅、1 藍、2 綠）打開了沒；拿對應顏色的 USB 點抽屜就會打開（使用者 2026-12-16 要求）
 static bool drawer_open[3] = {false, false, false};
-static const char *const drawer_usb[3] = {"usb_red", "usb_blue", "usb_green"}; // 每個抽屜要用的 USB（藍色 USB 開局在物品欄）
+static const char *const drawer_usb[3] = {"usb_red", "usb_blue", "usb_green"}; // 每個抽屜要用的 USB（藍色 USB 藏在泰迪熊肚子裡，用剪刀剪開才拿得到）
 // 藍色抽屜裡躺著遙控器那顆電池（Battery 4，使用者 2026-12-18 要求），拿走了沒
 static bool drawer_battery_taken = false;
 static void draw_drawer_battery(const Rectangle &r); // 定義在 BatteryItem 後面
@@ -2617,6 +3467,9 @@ public:
 // ---------------------------------------------------------------------------
 static bool magic_usb_in = false;   // 灰色 USB 插上了沒
 static bool magic5_open = false;    // 中間那格（5）打開了沒
+// 5 那格小門打開的樣子（使用者 2026-12-18 要求）：開大約 95 度（只比 90 度多一點），所以畫面上門板很窄；
+// 上緣幾乎水平（只往上一點點），下緣照舊往下長
+static constexpr float magic5_door_w = 0.11f, magic5_door_top_grow = 0.02f, magic5_door_bottom_grow = 0.14f;
 static Rectangle magic5_area;        // 中間那格的範圍（build_room_views 裡設定）
 static Rectangle magic_usb_hole;     // USB 孔的範圍（build_room_views 裡設定）
 static std::string door5_mirror;       // 貼在 5 那格門背面的三角鏡（空字串 = 還沒貼）
@@ -2683,15 +3536,15 @@ draw_magic5_open(const Rectangle &) {
 	if(!tri_taken[0] && !tri_taken[1]) draw_tri_pair();                     // 兩個三角鏡斜邊靠斜邊併成一根方柱（使用者 2026-12-17 擺法圖）
 	else if(!tri_taken[0] || !tri_taken[1]) draw_tri_prism(tri_mirror_rect()); // 只剩一個：單獨站在中間
 	// 小門：鉸鏈在左邊（x1），另一邊轉到左邊、靠近玩家所以高一點
-	const float open_w = (x2 - x1) * 0.22f, grow = (y2 - y1) * 0.14f; // 門開接近 90 度：窄，但外緣靠近玩家所以上下明顯變長（使用者 2026-12-17 指正）
-	draw_quad({x1, y1, x1 - open_w, y1 - grow, x1 - open_w, y2 + grow, x1, y2}, al_map_rgb(24, 24, 28), edge, 1.5f); // 門背面黑色（使用者 2026-12-17 要求）
-	draw_quad({x1 - open_w - 3, y1 - grow + 1, x1 - open_w, y1 - grow, x1 - open_w, y2 + grow, x1 - open_w - 3, y2 + grow - 1},
+	const float open_w = (x2 - x1) * magic5_door_w, grow_t = (y2 - y1) * magic5_door_top_grow, grow = (y2 - y1) * magic5_door_bottom_grow;
+	draw_quad({x1, y1, x1 - open_w, y1 - grow_t, x1 - open_w, y2 + grow, x1, y2}, al_map_rgb(24, 24, 28), edge, 1.5f); // 門背面黑色（使用者 2026-12-17 要求）
+	draw_quad({x1 - open_w - 3, y1 - grow_t + 1, x1 - open_w, y1 - grow_t, x1 - open_w, y2 + grow, x1 - open_w - 3, y2 + grow - 1},
 		al_map_rgb(150, 150, 156), edge, 0.8f); // 門的厚度
 	if(door5_mirror.empty()) return;
 	// 三角鏡貼在門背面（使用者 2026-12-17 要求 + 草圖 IMG_0206）：鏡子的黑色正方形面 = 整片門背面，
 	// 頂面直角三角形的直角在門軸（x1, y1），另一條直角邊沿著格子上緣往右伸到格子右邊（A），
 	// 斜邊那面（金屬鏡面）從門外緣（F）斜到 A、朝玩家；整個鏡子塞進 5 那格裡
-	const float fx = x1 - open_w, fty = y1 - grow, fby = y2 + grow;
+	const float fx = x1 - open_w, fty = y1 - grow_t, fby = y2 + grow;
 	const float ax = x2 - 10, aty = y1 + 3, aby = y2 - 6; // A 在格子後面右邊，比較遠所以短一點
 	// 鏡面的左邊從門外緣（F）開始，把整片黑色門背面蓋住（鏡子的黑色面貼齊門背面，使用者 2026-12-17 指正），
 	// 往右後方斜到格子右邊（A，比較遠所以短一點），右邊露出一點格子裡面
@@ -2741,7 +3594,7 @@ draw_magicB(const Rectangle &) {
 		al_use_transform(&old);
 		return;
 	}
-	// 打開：格子變深色的空洞，小門以右邊為軸往玩家、往右轉開（使用者 2026-12-18 要求開在右邊），
+	// 打開：格子變深色的空洞，小門以左邊為軸往玩家、往左轉開（使用者 2026-12-18 改成開在左邊），
 	// 裡面的底板中間放一個純黑方塊（撿走後是空的）
 	const ALLEGRO_COLOR edge = al_map_rgb(90, 90, 96);
 	al_draw_filled_rectangle(x1, y1, x2, y2, al_map_rgb(40, 40, 44));
@@ -2755,9 +3608,14 @@ draw_magicB(const Rectangle &) {
 		const float s = c * 0.6f;
 		draw_black_cube((x1 + x2) / 2 + c * 0.02f, y2 - bi * 0.4f - s * 0.65f, s);
 	}
-	// 門往右前方大大張開（照草圖）：鉸鏈在格子右邊，外緣靠近玩家所以往右下移、變長
-	const float ow = c * 0.9f, top_drop = (y2 - y1) * 0.5f, bot_drop = (y2 - y1) * 0.6f;
-	draw_quad({x2, y1, x2 + ow, y1 + top_drop, x2 + ow, y2 + bot_drop, x2, y2}, al_map_rgb(170, 170, 176), edge, 1.5f);
+	// 門：鉸鏈在格子左邊，開大約 95 度，寬度和 5 那格的門一樣（使用者 2026-12-18 要求）。
+	// B 格在視線中心的下方，外緣靠近玩家所以上下緣都往下斜：5 那格的門上緣在視線高度幾乎水平、下緣往下 0.14 格，
+	// 照同樣的透視比例，B 格低一格，上緣往下約 0.14 格、下緣往下約 0.28 格
+	const float h = y2 - y1, ow = c * magic5_door_w, top_drop = h * 0.14f, bot_drop = h * 0.28f;
+	// 樣式跟 5 那格的門一樣（使用者 2026-12-18 要求）：門背面黑色，外緣一條灰色的門厚度
+	draw_quad({x1, y1, x1 - ow, y1 + top_drop, x1 - ow, y2 + bot_drop, x1, y2}, al_map_rgb(24, 24, 28), edge, 1.5f);
+	draw_quad({x1 - ow - 3, y1 + top_drop + 1, x1 - ow, y1 + top_drop, x1 - ow, y2 + bot_drop, x1 - ow - 3, y2 + bot_drop - 1},
+		al_map_rgb(150, 150, 156), edge, 0.8f);
 }
 
 // 藍色雷射開著時選 pattern（使用者 2026-12-17）：門背面貼了三角鏡 → blue_2（反射往南，藍燈亮）；
@@ -2813,7 +3671,7 @@ public:
 			return true;
 		}
 		// 門背面（往左翻開的那片）或 5 那格：貼三角鏡
-		const float ow = (magic5_area.x2 - magic5_area.x1) * 0.22f;
+		const float ow = (magic5_area.x2 - magic5_area.x1) * magic5_door_w; // 同 draw_magic5_open
 		const Rectangle door(magic5_area.x1 - ow - 6, magic5_area.y1 - 8, magic5_area.x2, magic5_area.y2 + 8);
 		return q.overlap(door) && try_door5_mirror(vm_, item_id);
 	}
@@ -3033,8 +3891,13 @@ public:
 		exit_piece_on = true;
 		return true;
 	}
-	// 方片吸上去之後再點方片：門向內打開（特寫不關）；其他地方點一下關掉特寫
+	// 方片吸上去之後再點方片：門向內打開（特寫不關）；門打開之後再點門：逃脫成功（使用者 2026-12-18 要求，跳到結束畫面）；
+	// 其他地方點一下關掉特寫
 	bool on_click(const Point &m) override {
+		if(exit_door_open && m.overlap(door)) {
+			vm.escape_requested = true;
+			return false;
+		}
 		if(exit_piece_on && !exit_door_open && m.overlap(exit_piece_rect(door.x1, door.y1, door.x2, door.y2))) {
 			exit_door_open = true;
 			if(exit_mirror_on) { exit_mirror_on = false; vm.inventory.add(ItemId::hand_mirror); } // 門打開前鏡子收回物品欄
@@ -3199,10 +4062,13 @@ build_room_views(ViewManager &VM) {
 	VM.add_main_views("R1", "Room 1", room1);
 	VM.add_main_views("R2", "Room 2", room2);
 
-	// 牆上的編號
-	const char *ids[8] = {"R1_N", "R1_E", "R1_S", "R1_W", "R2_N", "R2_E", "R2_S", "R2_W"};
-	for(int i = 0; i < 8; ++i)
-		VM.get_view(ids[i])->wall_text = std::to_string(i + 1);
+	// 牆上的編號（使用者 2026-12-18 要求關掉；要再顯示，把 show_wall_numbers 改回 true）
+	constexpr bool show_wall_numbers = false;
+	if(show_wall_numbers) {
+		const char *ids[8] = {"R1_N", "R1_E", "R1_S", "R1_W", "R2_N", "R2_E", "R2_S", "R2_W"};
+		for(int i = 0; i < 8; ++i)
+			VM.get_view(ids[i])->wall_text = std::to_string(i + 1);
+	}
 
 	// 方位（使用者的平面圖）：隔間一在右、隔間二在左，兩個隔間共用的中間那道牆 = 隔間一的南牆(3) = 隔間二的北牆(5)。
 	// 兩扇門：
@@ -3269,15 +4135,44 @@ build_room_views(ViewManager &VM) {
 		ac.id = "air_conditioner";
 		VM.add_hotspot("R1_W", ac);
 		Hotspot bear = make_hotspot(0, 0, 0, 0, "", "");
-		bear.area = Rectangle(cx - 55, f.y2 - 130, cx + 55, f.y2);
+		// 使用者 2026-12-18 要求放大 1.3 倍（原本 110 x 130），右手（畫面左邊垂下的那隻）的最下面對齊牆和地板的交界（f.y2），
+		// 腳伸到地板上
+		const float bw = 110 * 1.3f, bh = 130 * 1.3f, bs = std::min(bw / 360.0f, bh / 480.0f); // bs 同 teddy_scale
+		const float bear_y2 = (float)f.y2 + (teddy_ref_bottom - teddy_ref_hand_bottom) * bs;
+		bear.area = Rectangle(cx - bw / 2, bear_y2 - bh, cx + bw / 2, bear_y2);
 		bear.painter = draw_teddy_bear;
 		bear.id = "teddy_bear";
+		// 拿剪刀點泰迪熊（使用者 2026-12-18 要求）：眼睛變叉叉、肚子跑出一團棉花，藍色 USB 掉在熊右邊的地上；剪刀留在物品欄
+		teddy_cut = teddy_usb_taken = false;
+		bear.on_use = [&VM](const std::string &item) {
+			if(item != ItemId::scissors || teddy_cut) return false;
+			teddy_cut = true;
+			VM.set_hotspot_enabled("R1_W", "teddy_usb", true);
+			return true;
+		};
 		VM.add_hotspot("R1_W", bear);
+		{ // 掉在熊右邊地上的藍色 USB：點了撿起來
+			const float us = 40, ux = cx + 112 * bs, uy = bear_y2 - us + 2; // 熊腳的右邊（腳最右邊約在設計座標 x = 195 + 107）
+			Hotspot tu = make_hotspot(0, 0, 0, 0, "", "");
+			tu.area = Rectangle(ux, uy, ux + us, uy + us);
+			tu.id = "teddy_usb";
+			tu.painter = [](const Rectangle &r) {
+				if(teddy_cut && !teddy_usb_taken) draw_usb_icon(r, al_map_rgb(60, 120, 230), al_map_rgb(25, 55, 120));
+			};
+			tu.on_click = [&VM]() {
+				if(!teddy_cut || teddy_usb_taken) return;
+				teddy_usb_taken = true;
+				VM.inventory.add("usb_blue");
+				VM.set_hotspot_enabled("R1_W", "teddy_usb", false);
+			};
+			VM.add_hotspot("R1_W", tu);
+			VM.set_hotspot_enabled("R1_W", "teddy_usb", false);
+		}
 		// 冷氣裡的電池：冷氣打開（特寫關掉、看得到房間）後，從出風口中間自由落下，橫躺在泰迪熊頭上；點它撿起來
 		ac_battery_state = 0;
 		const float blen = (float)(BatteryItem::length_h * (f.y2 - f.y1)), bth = blen * (float)BatteryItem::thick_ratio;
 		const float start_y = (float)f.y1 + 72;                          // 出風口（冷氣底面）的高度
-		const float rest_y = (float)(f.y2 - 130 + 130 * 0.085) - bth;    // 泰迪熊頭頂（兩耳中間）
+		const float rest_y = bear_y2 - (teddy_ref_bottom - teddy_ref_head_top) * bs - bth + 2; // 泰迪熊頭頂（中線上）
 		Hotspot ab = make_hotspot(0, 0, 0, 0, "", "");
 		ab.area = Rectangle(cx - blen / 2 - 4, rest_y - 4, cx + blen / 2 + 4, rest_y + bth + 4);
 		ab.id = "ac_battery";
@@ -3304,6 +4199,104 @@ build_room_views(ViewManager &VM) {
 		VM.add_hotspot("R1_W", ab);
 	}
 
+	// 壁紙（使用者 2026-12-18 給的圖）：先只貼第 8 面，同一天改成 8 個面的牆和天花板全部鋪滿，地板鋪淺紅地毯
+	for(const char *wv : {"R1_N", "R1_E", "R1_S", "R1_W", "R2_N", "R2_E", "R2_S", "R2_W"})
+		VM.get_view(wv)->wallpaper_path = "./assets/image/wallpaper.png";
+	// 第 8 面牆上編號「8」的右下方掛一面古典橢圓鏡（使用者 2026-12-18 要求，當背景、不能點）
+	VM.get_view("R2_W")->wall_decor = [](const Rectangle &f) {
+		const float w = f.x2 - f.x1, h = f.y2 - f.y1;
+		draw_oval_mirror(f.x1 + w * 0.68f, f.y1 + h * 0.48f, w * 0.068f, h * 0.15f);
+	};
+	// 第 2 面牆正中央掛名畫《創世紀》（米開朗基羅《創造亞當》，公有領域，圖從 Wikimedia Commons 下載；使用者 2026-12-18 要求），
+	// 外面一樣是古典金框（跟第 3 面的空畫框同樣式）。畫在數字「2」下面，當背景、不能點
+	VM.get_view("R1_E")->wall_decor = [](const Rectangle &f) {
+		const float w = f.x2 - f.x1, h = f.y2 - f.y1, cx = (f.x1 + f.x2) / 2, cy = f.y1 + h * 0.57f;
+		const float fw = h * 0.037f;
+		ALLEGRO_BITMAP *img = ImageCenter::get_instance()->get("./assets/image/creation_of_adam.jpg");
+		float hx = w * 0.27f, hy = hx * 581 / 1280;
+		if(img) {
+			hy = hx * al_get_bitmap_height(img) / al_get_bitmap_width(img);
+			al_draw_scaled_bitmap(img, 0, 0, al_get_bitmap_width(img), al_get_bitmap_height(img), cx - hx, cy - hy, hx * 2, hy * 2, 0);
+		}
+		draw_empty_frame(cx, cy, hx, hy, fw);
+	};
+	// 第 6 面牆正中央靠牆放一張皮沙發（使用者 2026-12-18 要求，高到層架第二格的頂；當背景、不能點），
+	// 跟其他背景裝飾一樣用 4 倍大小畫在暫存圖上再縮小（反鋸齒）
+	{
+		const Rectangle f = VM.front_wall();
+		RoomProjection R;
+		R.W = VM.scene_width();
+		R.H = f.y1 / 0.0625; // front_wall() 的上緣在畫面 6.25% 高
+		R.fx1 = f.x1; R.fy1 = f.y1; R.fx2 = f.x2; R.fy2 = f.y2;
+		float bx1, by1, bx2, by2, tmp;
+		R.at(sofa_t, sofa_u1, 0, bx1, by2);
+		R.at(sofa_t, sofa_u2, 0, bx2, tmp);
+		R.at(0, 0.5, sofa_back_h, tmp, by1);
+		const float cx = (bx1 + bx2) / 2, cy = (by1 + by2) / 2, hw = (bx2 - bx1) / 2 + 8, hh = (by2 - by1) / 2 + 8;
+		VM.get_view("R2_E")->wall_decor = [R, cx, cy, hw, hh](const Rectangle &f) {
+			// 同一面牆上（使用者 2026-12-18 要求，當背景、不能點）：數字「6」右邊一面古典圓鏡、左下角一面破掉的古典橢圓鏡（銅框，只剩四片碎鏡）
+			const float w = f.x2 - f.x1, h = f.y2 - f.y1;
+			draw_oval_mirror(f.x1 + w * 0.72f, f.y1 + h * 0.22f, h * 0.085f, h * 0.085f);
+			draw_broken_oval_mirror(f.x1 + w * 0.19f, f.y1 + h * 0.4f, w * 0.09f, h * 0.171f); // 使用者要求放大 1.8 倍
+			draw_wall_mirror_cached("sofa", cx, cy, hw, hh, [R, cx, cy](float x, float y, float s) {
+				ALLEGRO_TRANSFORM old, t;
+				al_copy_transform(&old, al_get_current_transform());
+				al_identity_transform(&t);
+				al_translate_transform(&t, -cx, -cy);
+				al_scale_transform(&t, s, s);
+				al_translate_transform(&t, x, y);
+				al_compose_transform(&t, &old);
+				al_use_transform(&t);
+				draw_sofa(R);
+				al_use_transform(&old);
+			});
+		};
+	}
+	// 第 3 面牆上編號「3」的右邊掛一幅海盜船長的畫（使用者 2026-12-18 提供的圖，裁掉原本的金框），外面是木頭畫框；當背景、不能點
+	VM.get_view("R1_S")->wall_decor = [](const Rectangle &f) {
+		const float w = f.x2 - f.x1, h = f.y2 - f.y1, cx = f.x1 + w * 0.76f, cy = f.y1 + h * 0.31f, fw = h * 0.03f;
+		ALLEGRO_BITMAP *img = ImageCenter::get_instance()->get("./assets/image/pirate_painting.png");
+		const float hx = h * 0.15f, hy = img ? hx * al_get_bitmap_height(img) / al_get_bitmap_width(img) : hx * 0.67f;
+		draw_wall_mirror_cached("pirate", cx, cy, hx + fw + 10, hy + fw + 10, [img, hx, hy, fw](float x, float y, float s) {
+			if(img)
+				al_draw_scaled_bitmap(img, 0, 0, al_get_bitmap_width(img), al_get_bitmap_height(img),
+					x - hx * s, y - hy * s, hx * 2 * s, hy * 2 * s, 0);
+			draw_wood_frame_raw(x, y, hx * s, hy * s, fw * s);
+		});
+	};
+	// 第 4 面牆（使用者 2026-12-18 要求，當背景、不能點）：編號「4」的右下方一面古典方形鏡，鏡子裡有一個手掌的陰影
+	// （原本是橢圓鏡，同一天改成方的；左上角本來還有一面小橢圓鏡，後來刪掉）
+	VM.get_view("R1_W")->wall_decor = [](const Rectangle &f) {
+		const float w = f.x2 - f.x1, h = f.y2 - f.y1;
+		draw_rect_mirror(f.x1 + w * 0.68f, f.y1 + h * 0.48f, w * 0.068f, h * 0.15f);
+	};
+	// 牆上還空的地方隨機加上各種樣式的鏡子（使用者 2026-12-18 要求，當背景、不能點），疊在每面原本的背景裝飾後面畫
+	{
+		auto add_decor = [&VM](const char *id, std::function<void(const Rectangle &)> fn) {
+			View *v = VM.get_view(id);
+			auto old = v->wall_decor;
+			v->wall_decor = [old, fn](const Rectangle &f) { if(old) old(f); fn(f); };
+		};
+		// 第 1 面：太陽鏡刪掉，拱形木框鏡移到原本太陽鏡的位置（密碼板右上方）
+		add_decor("R1_N", [](const Rectangle &f) {
+			const float w = f.x2 - f.x1, h = f.y2 - f.y1;
+			draw_style_mirror("arch", f.x1 + w * 0.770f, f.y1 + h * 0.228f, h * 0.0709f, h * 0.1267f);
+		});
+		// 第 5 面：左門和櫃子之間一面金色橢圓鏡（數字 5 右邊的八角鏡刪掉）
+		add_decor("R2_N", [](const Rectangle &f) {
+			const float w = f.x2 - f.x1, h = f.y2 - f.y1;
+			draw_style_mirror("oval", f.x1 + w * 0.242f, f.y1 + h * 0.481f, h * 0.0676f, h * 0.1081f);
+		});
+		// 第 7 面：太陽鏡刪掉，拱形木框鏡移到原本太陽鏡的位置（層架右上方）
+		add_decor("R2_S", [](const Rectangle &f) {
+			const float w = f.x2 - f.x1, h = f.y2 - f.y1;
+			draw_style_mirror("arch", f.x1 + w * 0.275f, f.y1 + h * 0.245f, h * 0.0676f, h * 0.1216f);
+		});
+		add_decor("R2_W", [](const Rectangle &f) {
+			const float w = f.x2 - f.x1, h = f.y2 - f.y1;
+			draw_style_mirror("porthole", f.x1 + w * 0.242f, f.y1 + h * 0.245f, h * 0.0608f, h * 0.0000f);
+		});
+	}
 	// 第 8 面牆（R2_W）：靠牆、稍微偏左放一張電腦桌（照使用者給的參考圖，另外加一個滑鼠）
 	{
 		const Rectangle f = VM.front_wall();
@@ -3465,11 +4458,9 @@ build_room_views(ViewManager &VM) {
 		usb->place("R1_E", VM.shelf_usb_area(true));
 		VM.add_item(std::move(usb));
 	}
-	// 藍色 USB（使用者 2026-12-18 要求）：先放在開局物品欄，用來打開第 3 面藍色抽屜
-	{
-		VM.add_item(std::make_unique<UsbItem>("usb_blue", "Blue USB", al_map_rgb(60, 120, 230), al_map_rgb(25, 55, 120), nullptr));
-		VM.inventory.add("usb_blue");
-	}
+	// 藍色 USB（使用者 2026-12-18 要求）：用來打開第 3 面藍色抽屜。原本放在開局物品欄，
+	// 同一天改成藏在泰迪熊肚子裡：用剪刀點泰迪熊才會掉在熊旁邊的地上（teddy_usb 熱點）
+	VM.add_item(std::make_unique<UsbItem>("usb_blue", "Blue USB", al_map_rgb(60, 120, 230), al_map_rgb(25, 55, 120), nullptr));
 	// 紅色 USB 上面那層放一個密碼櫃（使用者 2026-12-18 要求）：第 1、2 面都看得到，點了打開特寫轉密碼 308，裡面目前空的
 	VM.get_view("R1_N")->safe_right = true;
 	VM.get_view("R1_E")->safe_left = true;
@@ -3840,7 +4831,7 @@ build_room_views(ViewManager &VM) {
 		blue3.color = blue.color;
 		blue3.h = blue.h;
 		{
-			const float open_w = (magic5_area.x2 - magic5_area.x1) * 0.22f; // 同 draw_magic5_open
+			const float open_w = (magic5_area.x2 - magic5_area.x1) * magic5_door_w; // 同 draw_magic5_open
 			const double x_door = magic5_area.x1 - open_w * 0.5;            // 光束那個深度打到門板的位置
 			const double u_door = (x_door - xa) / (xb - xa);
 			blue3.add_path("R1_N", {hole_n, {hole_n.t, u_door}});

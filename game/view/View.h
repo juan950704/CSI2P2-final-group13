@@ -52,6 +52,9 @@ struct View
 	std::string id;                   // 唯一名稱，例如 "R1_N"、"R1_N_box1"
 	std::string title;                // 畫面左上角顯示的名稱
 	std::string image_path;           // 背景圖路徑，空字串就畫佔位用的色塊
+	std::string wallpaper_path;       // 主要視角：牆和天花板貼的壁紙（重複鋪滿、照透視縮放，地板改成淺紅地毯），空字串 = 沒貼
+	// 主要視角：貼在正面牆上、不能點的裝飾（例如第 8 面的橢圓鏡），畫在壁紙上面、所有物件和熱點下面；參數是正面牆的範圍
+	std::function<void(const Rectangle &front_wall)> wall_decor;
 	std::string wall_text;            // 暫時用：沒有背景圖時，牆上正中間顯示的大字（例如編號）
 	ALLEGRO_COLOR placeholder_color;  // 沒有背景圖時的底色
 	bool is_closeup = false;

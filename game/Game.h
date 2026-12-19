@@ -2,6 +2,7 @@
 #define GAME_H_INCLUDED
 
 #include <allegro5/allegro.h>
+#include <allegro5/allegro_audio.h>
 
 class ViewManager;
 
@@ -26,9 +27,11 @@ private:
 	 * @see Game::game_update()
 	 */
 	enum class STATE {
-		START, // 開始畫面（還沒做，目前直接進 ROOM） -> ROOM
+		START, // 開始選單（一張圖 + 右下角 START）；遊戲中按 MENU 也回到這裡，計時暫停 -> ROOM
 		ROOM,  // 密室逃脫主體（視角系統） -> PAUSE, END
 		PAUSE, // -> ROOM
+		ESCAPED, // 逃脫成功畫面（打開出口門後再點門），按 Esc 結束
+		TIME_UP, // 15 分鐘到了的失敗畫面，按 Esc 結束
 		END
 	};
 	STATE state;
@@ -39,6 +42,7 @@ private:
 	ALLEGRO_TIMER *timer;
 	ALLEGRO_EVENT_QUEUE *event_queue;
 	ViewManager *view_manager;
+	ALLEGRO_SAMPLE_INSTANCE *bgm = nullptr; // 背景音樂：從開始選單一路循環播到逃脫成功或時間到
 };
 
 #endif

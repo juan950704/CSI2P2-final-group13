@@ -11,6 +11,7 @@
 #include <allegro5/allegro_image.h>
 #include <allegro5/allegro_acodec.h>
 #include <vector>
+#include <algorithm>
 #include <cstring>
 
 // fixed settings
@@ -132,6 +133,9 @@ Game::game_init() {
 	view_manager = new ViewManager();
 	view_manager->init();
 
+	// 背景音樂（使用者 2026-12-18 提供）：從開始選單就開始循環播放，逃脫成功或時間到時停掉
+	bgm = SC->play("./assets/sound/bgm.mp3", ALLEGRO_PLAYMODE_LOOP);
+
 	// game start
 	debug_log("Game state: change to START\n");
 	state = STATE::START;
@@ -149,6 +153,40 @@ continue_button() {
 }
 
 /**
+ * @brief 開始選單（使用者 2026-12-18 要求：用一張圖當選單）右下角 START 按鈕的位置。
+ */
+static Rectangle
+start_button() {
+	DataCenter *DC = DataCenter::get_instance();
+	const double W = DC->window_width, H = DC->window_height;
+	return Rectangle(W - 270, H - 110, W - 40, H - 40);
+}
+constexpr char menu_img_path[] = "./assets/image/menu.png";
+constexpr char escaped_img_path[] = "./assets/image/escaped.png"; // 逃脫成功（使用者 2026-12-18 提供的圖）
+constexpr char time_up_img_path[] = "./assets/image/time_up.png"; // 時間到（使用者 2026-12-18 提供的圖）
+
+/**
+ * @brief 把一張圖畫滿整個視窗。cover = true：等比例放大到蓋滿（多的裁掉，keep_top 時只從下面裁，上緣的字才不會被切掉）；
+ * false：等比例放到最大、整張看得到，旁邊補黑邊。
+ */
+static void
+draw_fullscreen_image(const char *path, bool cover, bool keep_top = false) {
+	DataCenter *DC = DataCenter::get_instance();
+	const double W = DC->window_width, H = DC->window_height;
+	ALLEGRO_BITMAP *bmp = ImageCenter::get_instance()->get(path);
+	al_clear_to_color(al_map_rgb(0, 0, 0));
+	if(!bmp) return;
+	const double bw = al_get_bitmap_width(bmp), bh = al_get_bitmap_height(bmp);
+	if(cover) {
+		const double sc = std::max(W / bw, H / bh), sw = W / sc, sh = H / sc;
+		al_draw_scaled_bitmap(bmp, (bw - sw) / 2, keep_top ? 0 : (bh - sh) / 2, sw, sh, 0, 0, W, H, 0);
+	} else {
+		const double sc = std::min(W / bw, H / bh);
+		al_draw_scaled_bitmap(bmp, 0, 0, bw, bh, (W - bw * sc) / 2, (H - bh * sc) / 2, bw * sc, bh * sc, 0);
+	}
+}
+
+/**
  * @brief The function processes all data update.
  * @details The behavior of the whole game body is determined by its state.
  * @return Whether the game should keep running (true) or reaches the termination criteria (false).
@@ -159,11 +197,24 @@ Game::game_update() {
 	DataCenter *DC = DataCenter::get_instance();
 	SoundCenter *SC = SoundCenter::get_instance();
 
+	// 背景音樂只播到 2:40 就跳回開頭（使用者 2026-12-19 要求，原本 2:39）：每一格檢查播放位置，超過就拉回 0
+	// （allegro 5.2 的 sample instance 沒有公開的設定循環點函式，所以自己檢查）
+	if(bgm && al_get_sample_instance_playing(bgm)) {
+		constexpr double loop_end_sec = 2 * 60 + 40;
+		if(al_get_sample_instance_position(bgm) >= loop_end_sec * al_get_sample_instance_frequency(bgm))
+			al_set_sample_instance_position(bgm, 0);
+	}
+	const STATE state_before = state;
 	switch(state) {
 		case STATE::START: {
-			// TODO: 開始畫面（主選單、遊戲規則）之後做在這裡
-			debug_log("<Game> state: change to ROOM\n");
-			state = STATE::ROOM;
+			// 開始選單：整張圖當背景，點右下角的 START（或按 Enter）開始遊戲。
+			// 遊戲中按右側欄的 MENU 也會回到這裡；計時只在 ROOM 狀態才會走，所以在選單時計時是暫停的，按 START 從原本的地方繼續
+			bool clicked = DC->mouse_state[1] && !DC->prev_mouse_state[1];
+			if((clicked && DC->mouse.overlap(start_button()))
+				|| (DC->key_state[ALLEGRO_KEY_ENTER] && !DC->prev_key_state[ALLEGRO_KEY_ENTER])) {
+				debug_log("<Game> state: change to ROOM\n");
+				state = STATE::ROOM;
+			}
 			break;
 		} case STATE::ROOM: {
 			if(DC->key_state[ALLEGRO_KEY_P] && !DC->prev_key_state[ALLEGRO_KEY_P]) {
@@ -183,17 +234,35 @@ Game::game_update() {
 				state = STATE::ROOM;
 			}
 			break;
+		} case STATE::ESCAPED:
+		case STATE::TIME_UP: {
+			// 結束畫面：按 Esc 關掉遊戲
+			if(DC->key_state[ALLEGRO_KEY_ESCAPE] && !DC->prev_key_state[ALLEGRO_KEY_ESCAPE]) state = STATE::END;
+			break;
 		} case STATE::END: {
 			return false;
 		}
 	}
-	if(state == STATE::ROOM) {
+	// 剛從選單切進來的那一格不更新房間，免得按 START 的那一下被當成點了房間裡的東西
+	if(state == STATE::ROOM && state_before == STATE::ROOM) {
 		SC->update();
 		view_manager->update();
 		if(view_manager->menu_requested) {
 			view_manager->menu_requested = false;
-			debug_log("<Game> state: change to PAUSE\n");
-			state = STATE::PAUSE;
+			debug_log("<Game> state: change to START (menu)\n");
+			state = STATE::START;
+		}
+		if(view_manager->escape_requested) {
+			debug_log("<Game> state: change to ESCAPED\n");
+			state = STATE::ESCAPED;
+		} else if(view_manager->seconds_left() <= 0) {
+			debug_log("<Game> state: change to TIME_UP\n");
+			state = STATE::TIME_UP;
+		}
+		// 結束畫面（逃脫成功或時間到）：背景音樂停掉，結束音效響一次（使用者 2026-12-18 提供），之後就沒有聲音
+		if(state == STATE::ESCAPED || state == STATE::TIME_UP) {
+			if(bgm) al_stop_sample_instance(bgm);
+			SC->play("./assets/sound/end.mp3", ALLEGRO_PLAYMODE_ONCE);
 		}
 		if(view_manager->quit_requested) {
 			debug_log("<Game> state: change to END\n");
@@ -216,6 +285,26 @@ Game::game_draw() {
 
 	// Flush the screen first.
 	al_clear_to_color(al_map_rgb(100, 100, 100));
+	if(state == STATE::ESCAPED) draw_fullscreen_image(escaped_img_path, false); // 黑底的圖：整張放進來，旁邊補黑
+	if(state == STATE::TIME_UP) draw_fullscreen_image(time_up_img_path, true);  // 壁紙底的圖：蓋滿整個畫面
+	if(state == STATE::START) {
+		// 開始選單：圖片等比例放大到蓋滿整個視窗（多出來的部分從上下或左右裁掉），右下角黑底白字的 START
+		draw_fullscreen_image(menu_img_path, true);
+		// 左上角的標題（使用者 2026-12-18 要求）：ADLaM Display 字型（Google Fonts，SIL Open Font License），米色，加一點深色陰影
+		static ALLEGRO_FONT *title_font = al_load_ttf_font("./assets/font/ADLaMDisplay-Regular.ttf", 72, 0);
+		if(title_font) {
+			const char *title = "Truth in the mirror";
+			al_draw_text(title_font, al_map_rgba(0, 0, 0, 150), 44, 30, 0, title);
+			al_draw_text(title_font, al_map_rgb(240, 226, 196), 40, 26, 0, title);
+		}
+		Rectangle btn = start_button();
+		bool hover = DC->mouse.overlap(btn);
+		al_draw_filled_rectangle(btn.x1, btn.y1, btn.x2, btn.y2, hover ? al_map_rgb(40, 40, 40) : al_map_rgb(0, 0, 0));
+		al_draw_rectangle(btn.x1, btn.y1, btn.x2, btn.y2, al_map_rgb(255, 255, 255), hover ? 3 : 2);
+		ALLEGRO_FONT *font = FC->caviar_dreams[FontSize::LARGE];
+		al_draw_text(font, al_map_rgb(255, 255, 255), btn.center_x(), btn.center_y() - al_get_font_line_height(font) / 2.,
+			ALLEGRO_ALIGN_CENTRE, "START");
+	}
 	if(state == STATE::ROOM || state == STATE::PAUSE)
 		view_manager->draw();
 	if(state == STATE::PAUSE) {

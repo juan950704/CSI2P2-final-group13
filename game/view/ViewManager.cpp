@@ -899,6 +899,34 @@ ViewManager::draw_shelf_items(bool left) {
 	}
 }
 
+// 壁紙材質（使用者 2026-12-18 要求所有牆和天花板都鋪壁紙）：把原圖重複鋪成一張夠大的圖（6 x 2 張），
+// 貼到斜的側牆、天花板時材質座標才不會超出範圍；開 mipmap，側牆縮得很小的地方才不會閃
+static ALLEGRO_BITMAP *
+wallpaper_texture(ALLEGRO_BITMAP *tile, int &tw, int &th) {
+	static ALLEGRO_BITMAP *tex = nullptr;
+	static ALLEGRO_BITMAP *from = nullptr;
+	tw = al_get_bitmap_width(tile), th = al_get_bitmap_height(tile);
+	if(tex && from == tile) return tex;
+	if(tex) al_destroy_bitmap(tex);
+	const int old_flags = al_get_new_bitmap_flags();
+	al_set_new_bitmap_flags(ALLEGRO_MIN_LINEAR | ALLEGRO_MAG_LINEAR | ALLEGRO_MIPMAP);
+	tex = al_create_bitmap(tw * 6, th * 2);
+	al_set_new_bitmap_flags(old_flags);
+	from = tile;
+	if(!tex) return nullptr;
+	ALLEGRO_BITMAP *old_target = al_get_target_bitmap();
+	ALLEGRO_TRANSFORM old_t, t;
+	al_copy_transform(&old_t, al_get_current_transform());
+	al_set_target_bitmap(tex);
+	al_identity_transform(&t);
+	al_use_transform(&t);
+	for(int j = 0; j < 2; ++j)
+		for(int i = 0; i < 6; ++i) al_draw_bitmap(tile, i * tw, j * th, 0);
+	al_set_target_bitmap(old_target);
+	al_use_transform(&old_t);
+	return tex;
+}
+
 void
 ViewManager::draw_room_frame(const View &v, int W, int H) {
 	const ALLEGRO_COLOR line = al_map_rgb(30, 30, 30);
@@ -909,17 +937,59 @@ ViewManager::draw_room_frame(const View &v, int W, int H) {
 	// 側牆
 	al_draw_filled_rectangle(0, 0, f.x1, H, side);
 	al_draw_filled_rectangle(f.x2, 0, W, H, side);
-	// 天花板、地板：梯形 = 兩個三角形
+	// 天花板、地板：梯形 = 兩個三角形。有壁紙時地板鋪淺紅色地毯（使用者 2026-12-18 要求）
 	draw_quad({0, 0, static_cast<float>(W), 0, static_cast<float>(f.x2), static_cast<float>(f.y1),
 		static_cast<float>(f.x1), static_cast<float>(f.y1)}, ceiling, line, 0);
 	draw_quad({static_cast<float>(f.x1), static_cast<float>(f.y2), static_cast<float>(f.x2), static_cast<float>(f.y2),
-		static_cast<float>(W), static_cast<float>(H), 0, static_cast<float>(H)}, floor, line, 0);
+		static_cast<float>(W), static_cast<float>(H), 0, static_cast<float>(H)},
+		v.wallpaper_path.empty() ? floor : al_map_rgb(226, 142, 140), line, 0);
+	// 壁紙（使用者 2026-12-18 要求所有牆和天花板都鋪滿）：正面牆、兩邊側牆、天花板都貼同一張圖，照透視縮放。
+	// 材質座標用「正面牆上的像素」當單位（正面牆上壁紙是原尺寸）；往玩家這邊的深度照透視換算：
+	// 畫面上 t 這個深度的縮放是 k(t)（正面牆 = 1、畫面邊緣 = K），真正的深度 d(t) = Z (1 - 1 / k(t))，
+	// Z 取讓整面側牆大約 300 像素深（太深的話側牆上的花紋會擠成一條條）。沿深度切成很多細條畫，每條裡面線性內插就不會歪
+	if(!v.wallpaper_path.empty()) {
+		ALLEGRO_BITMAP *tile = ImageCenter::get_instance()->get(v.wallpaper_path);
+		int tw = 0, th = 0;
+		ALLEGRO_BITMAP *tex = tile ? wallpaper_texture(tile, tw, th) : nullptr;
+		if(tex) {
+			const double Wf = f.x2 - f.x1, Hf = f.y2 - f.y1, K = W / Wf;
+			const double Z = 300 / (1 - 1 / K);
+			auto depth = [&](double t) { return Z * (1 - 1 / (1 + t * (K - 1))); };
+			const double U0 = 2.0 * tw;                     // 正面牆的左邊在材質的這裡（左側牆往左接過去）
+			const ALLEGRO_COLOR c_front = al_map_rgb(255, 255, 255), c_side = al_map_rgb(226, 226, 226), c_ceil = al_map_rgb(205, 205, 205);
+			std::vector<ALLEGRO_VERTEX> vs;
+			auto vert = [&](double t, double u, double h, double tu, double tv, ALLEGRO_COLOR c) {
+				const Point p = room_point(t, u, h);
+				vs.push_back({static_cast<float>(p.x), static_cast<float>(p.y), 0, static_cast<float>(tu), static_cast<float>(tv), c});
+			};
+			// 一個四邊形 = 兩個三角形（a b c d 依序繞一圈）
+			auto quad = [&](auto a, auto b, auto c, auto d) { a(); b(); c(); a(); c(); d(); };
+			// 正面牆
+			quad([&] { vert(0, 0, 1, U0, 0, c_front); }, [&] { vert(0, 1, 1, U0 + Wf, 0, c_front); },
+				[&] { vert(0, 1, 0, U0 + Wf, Hf, c_front); }, [&] { vert(0, 0, 0, U0, Hf, c_front); });
+			const int N = 48;
+			for(int i = 0; i < N; ++i) {
+				const double t1 = (double)i / N, t2 = (double)(i + 1) / N, d1 = depth(t1), d2 = depth(t2);
+				// 左側牆（往左接著正面牆的花紋）、右側牆（往右接）
+				quad([&] { vert(t1, 0, 1, U0 - d1, 0, c_side); }, [&] { vert(t2, 0, 1, U0 - d2, 0, c_side); },
+					[&] { vert(t2, 0, 0, U0 - d2, Hf, c_side); }, [&] { vert(t1, 0, 0, U0 - d1, Hf, c_side); });
+				quad([&] { vert(t1, 1, 1, U0 + Wf + d1, 0, c_side); }, [&] { vert(t2, 1, 1, U0 + Wf + d2, 0, c_side); },
+					[&] { vert(t2, 1, 0, U0 + Wf + d2, Hf, c_side); }, [&] { vert(t1, 1, 0, U0 + Wf + d1, Hf, c_side); });
+				// 天花板
+				quad([&] { vert(t1, 0, 1, U0, d1, c_ceil); }, [&] { vert(t1, 1, 1, U0 + Wf, d1, c_ceil); },
+					[&] { vert(t2, 1, 1, U0 + Wf, d2, c_ceil); }, [&] { vert(t2, 0, 1, U0, d2, c_ceil); });
+			}
+			al_draw_prim(vs.data(), nullptr, tex, 0, (int)vs.size(), ALLEGRO_PRIM_TRIANGLE_LIST);
+		}
+	}
 	// 線條：正面牆的四邊、天花板和地板的四條斜線
 	al_draw_rectangle(f.x1, f.y1, f.x2, f.y2, line, 4);
 	al_draw_line(f.x1, f.y1, 0, 0, line, 4);
 	al_draw_line(f.x2, f.y1, W, 0, line, 4);
 	al_draw_line(f.x1, f.y2, 0, H, line, 4);
 	al_draw_line(f.x2, f.y2, W, H, line, 4);
+	// 背景裝飾畫在框線後面，像沙發這種靠牆放在地上的東西才會蓋住牆和地板的交界線
+	if(v.wall_decor) v.wall_decor(f);
 
 	// 房間裡的一個點：t = 深度（0 在正面牆、1 在畫面邊緣），u = 左右（0 左牆、1 右牆），h = 高度（0 地板、1 天花板）
 	auto room_pt = [&](double t, double u, double h, std::vector<float> &out) {
@@ -978,7 +1048,9 @@ ViewManager::draw_room_frame(const View &v, int W, int H) {
 	if(v.shelf_right) draw_shelf(false);
 
 	// 【開發用，之後要刪掉】灰色參考線：層架 5 層木板高度的等高線（正面牆和兩側牆）＋正面牆正中間的垂直線，方便對齊其他物件
-	{
+	// 使用者 2026-12-18 要求暫時關掉：要對齊東西時把 show_dev_guides 改回 true
+	constexpr bool show_dev_guides = false;
+	if(show_dev_guides) {
 		const ALLEGRO_COLOR guide = al_map_rgb(150, 150, 150);
 		const double sh = object_ratio;
 		for(int i = 0; i < 5; ++i) {
@@ -1157,7 +1229,12 @@ ViewManager::draw() {
 	if(v->is_closeup) draw_arrow_button(btn_back, 2, m.overlap(btn_back));
 
 	// 左上角：視角名稱；下方：滑鼠指到的熱點名稱
-	al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(60, 60, 60), 12, 10, 0, v->title.c_str());
+	// 左上角的視角名稱：牆和天花板貼了深色壁紙後看不清楚，有壁紙時改成白字加一點陰影（使用者 2026-12-18 改壁紙時順便調整）
+	if(!v->wallpaper_path.empty() && !v->is_closeup) {
+		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgba(0, 0, 0, 160), 13, 11, 0, v->title.c_str());
+		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(245, 235, 220), 12, 10, 0, v->title.c_str());
+	} else
+		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(60, 60, 60), 12, 10, 0, v->title.c_str());
 	if(hovered && !hovered->label.empty())
 		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(230, 140, 0),
 			W / 2., v->is_closeup ? H - 100 : H - 50, ALLEGRO_ALIGN_CENTRE, hovered->label.c_str());
@@ -1371,9 +1448,9 @@ ViewManager::draw_sidebar() {
 		btn_menu.center_x(), btn_menu.center_y() - al_get_font_line_height(FC->caviar_dreams[FontSize::MEDIUM]) / 2.,
 		ALLEGRO_ALIGN_CENTRE, "MENU");
 
-	// 遊戲時間
-	int sec = static_cast<int>(play_frames / DC->FPS);
-	al_draw_textf(FC->courier_new[FontSize::LARGE], text, (scene_w + W) / 2., 85, ALLEGRO_ALIGN_CENTRE,
+	// 遊戲時間：15 分鐘倒數（使用者 2026-12-18 要求），剩最後一分鐘變紅色
+	int sec = seconds_left();
+	al_draw_textf(FC->courier_new[FontSize::LARGE], sec <= 60 ? al_map_rgb(230, 60, 60) : text, (scene_w + W) / 2., 85, ALLEGRO_ALIGN_CENTRE,
 		"%02d:%02d", sec / 60, sec % 60);
 
 	// 物品欄標題（上下各一條線）
@@ -1388,4 +1465,10 @@ ViewManager::draw_sidebar() {
 	}
 
 	inventory.draw(m);
+}
+
+int
+ViewManager::seconds_left() const {
+	const int left = time_limit_sec - static_cast<int>(play_frames / DataCenter::get_instance()->FPS);
+	return left > 0 ? left : 0;
 }

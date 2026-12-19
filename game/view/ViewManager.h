@@ -36,7 +36,7 @@ namespace ItemId {
 	constexpr const char *door_key = "door_key"; // 隔間門（第 3 面）的鑰匙
 	constexpr const char *cabinet_key = "cabinet_key"; // 第 5 面櫃子的鑰匙
 	constexpr const char *usb_gray = "usb_gray"; // 灰色 USB（用途還沒定）
-	constexpr const char *scissors = "scissors"; // 第 7 面書桌右邊抽屜裡的剪刀（使用者 2026-12-18 要求，用途還沒定）
+	constexpr const char *scissors = "scissors"; // 第 7 面書桌右邊抽屜裡的剪刀（使用者 2026-12-18 要求）：拿去點第 4 面的泰迪熊，剪開後掉出藍色 USB
 	constexpr const char *black_cube = "black_cube"; // 魔方陣 B 格裡的純黑方塊（使用者 2026-12-18 要求，沒有名稱、用途還沒定）
 	constexpr const char *hand_mirror = "hand_mirror"; // 第二關的長方形鏡子（使用者 2026-12-18 草圖 IMG_0217，先放開局物品欄，用途還沒定）
 	constexpr const char *ac_remote = "ac_remote"; // 冷氣遙控器（使用者 2026-12-18 要求，用途還沒定）
@@ -107,6 +107,10 @@ public:
 	const std::string &current_id() const { return current; }
 	// 在主要視角按 Esc 會設成 true，Game 看到就結束遊戲
 	bool quit_requested = false;
+	bool escape_requested = false; // 打開出口門之後再點門：逃脫成功（使用者 2026-12-18 要求）
+	static constexpr int time_limit_sec = 15 * 60; // 15 分鐘倒數計時（使用者 2026-12-18 要求）
+	// 還剩幾秒（不會小於 0）；時間到的時候 Game 會切到失敗畫面
+	int seconds_left() const;
 	// 按了右側欄的 MENU 按鈕會設成 true，Game 看到就暫停（Game 要自己把它設回 false）
 	bool menu_requested = false;
 	// 場景的寬（視窗寬減掉右側欄），熱點座標要在 0 ~ scene_w 之間
