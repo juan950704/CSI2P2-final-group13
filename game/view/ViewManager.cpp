@@ -1452,7 +1452,7 @@ ViewManager::draw_sidebar() {
 		btn_menu.center_x(), btn_menu.center_y() - al_get_font_line_height(FC->caviar_dreams[FontSize::MEDIUM]) / 2.,
 		ALLEGRO_ALIGN_CENTRE, "MENU");
 
-	// 遊戲時間：15 分鐘倒數（使用者 2026-12-18 要求），剩最後一分鐘變紅色
+	// 遊戲時間：倒數計時（長度是 time_limit_sec），剩最後一分鐘變紅色
 	int sec = seconds_left();
 	al_draw_textf(FC->courier_new[FontSize::LARGE], sec <= 60 ? al_map_rgb(230, 60, 60) : text, (scene_w + W) / 2., 85, ALLEGRO_ALIGN_CENTRE,
 		"%02d:%02d", sec / 60, sec % 60);

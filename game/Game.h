@@ -31,7 +31,7 @@ private:
 		ROOM,  // 密室逃脫主體（視角系統） -> PAUSE, END
 		PAUSE, // -> ROOM
 		ESCAPED, // 逃脫成功畫面（打開出口門後再點門），按 Esc 結束
-		TIME_UP, // 15 分鐘到了的失敗畫面，按 Esc 結束
+		TIME_UP, // 時間到了的失敗畫面，按 Esc 結束
 		END
 	};
 	STATE state;
