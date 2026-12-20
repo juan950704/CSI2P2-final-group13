@@ -175,10 +175,7 @@ make_room_door(ViewManager &VM, Hotspot h, bool in_room1) {
 		return true;
 	};
 	h.on_click = [&VM, target]() {
-		if(!VM.flag(GameFlag::door12_unlocked)) { // 鎖著：要拿鑰匙點
-			VM.show_message("It's locked.");
-			return;
-		}
+		if(!VM.flag(GameFlag::door12_unlocked)) return; // 鎖著：要拿鑰匙點（不顯示對話框，使用者 2026-12-20 要求）
 		if(!VM.flag(GameFlag::door12)) {
 			open_room_door(VM);
 			return;
@@ -292,7 +289,6 @@ setup_doors(ViewManager &VM) {
 		VM.add_hotspot("R1_W", piece);
 	}
 	Hotspot exit_side = VM.make_side_door(false, mirror_color, "");
-	exit_side.on_click = [&VM]() { VM.show_message("It's locked."); };
 	VM.add_hotspot("R1_S", exit_side);
 }
 
@@ -834,10 +830,9 @@ setup_face3_face5_boxes(ViewManager &VM) {
 			if(!VM.inventory.has(ItemId::ac_remote)) VM.set_hotspot_enabled("R2_N", ItemId::ac_remote, true); // 露出右邊的遙控器
 			return true;
 		};
-		// 點櫃子：還鎖著就說鎖著；右門開了、左門還關著就打開左門
+		// 點櫃子：還鎖著就沒反應（不顯示對話框，使用者 2026-12-20 要求）；右門開了、左門還關著就打開左門
 		cab.on_click = [&VM]() {
-			if(!PS.cabinet5_right_open) VM.show_message("It's locked.");
-			else if(!PS.cabinet5_left_open) {
+			if(PS.cabinet5_right_open && !PS.cabinet5_left_open) {
 				PS.cabinet5_left_open = true;
 				if(!VM.inventory.has(ItemId::battery3)) VM.set_hotspot_enabled("R2_N", ItemId::battery3, true); // 露出櫃子裡的電池
 			}

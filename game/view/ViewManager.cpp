@@ -207,6 +207,7 @@ ViewManager::open_item_closeup(const std::string &item_id) {
 
 void
 ViewManager::show_message(const std::string &text) {
+	if(text.empty()) return; // 沒有字就不要跳出空的對話框（例如再點一次沒有名稱也沒有特寫的道具）
 	message = text;
 	message_timer = static_cast<int>(DataCenter::get_instance()->FPS * 2.5);
 }

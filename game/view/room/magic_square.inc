@@ -129,27 +129,27 @@ draw_magicB(const Rectangle &) {
 		al_use_transform(&old);
 		return;
 	}
-	// 打開：格子變深色的空洞，小門以左邊為軸往玩家、往左轉開（使用者 2026-12-18 改成開在左邊），
+	// 打開：格子變深色的空洞，小門以右邊為軸往玩家、往右轉開（使用者 2026-12-20 改成右開），
 	// 裡面的底板中間放一個純黑方塊（撿走後是空的）
 	const ALLEGRO_COLOR edge = al_map_rgb(90, 90, 96);
 	al_draw_filled_rectangle(x1, y1, x2, y2, al_map_rgb(40, 40, 44));
 	const float bi = 10;
 	al_draw_filled_rectangle(x1 + bi, y1 + bi * 0.6f, x2 - bi, y2 - bi, al_map_rgb(70, 70, 76));                // 後板
 	draw_quad({x1 + bi, y2 - bi, x2 - bi, y2 - bi, x2, y2, x1, y2}, al_map_rgb(110, 110, 116), edge, 1);       // 底板
-	draw_quad({x1, y1, x1 + bi, y1 + bi * 0.6f, x1 + bi, y2 - bi, x1, y2}, al_map_rgb(55, 55, 60), edge, 1);  // 左側板
+	draw_quad({x2 - bi, y1 + bi * 0.6f, x2, y1, x2, y2, x2 - bi, y2 - bi}, al_map_rgb(55, 55, 60), edge, 1);  // 右側板
 	al_draw_rectangle(x1, y1, x2, y2, edge, 1.5f);
 	if(!PS.magicB_cube_taken) {
 		// 照使用者 2026-12-18 草圖：方塊很大，幾乎塞滿格子
 		const float s = c * 0.6f;
-		draw_black_cube((x1 + x2) / 2 + c * 0.02f, y2 - bi * 0.4f - s * 0.65f, s);
+		draw_black_cube((x1 + x2) / 2 - c * 0.02f, y2 - bi * 0.4f - s * 0.65f, s);
 	}
-	// 門：鉸鏈在格子左邊，開大約 95 度，寬度和 5 那格的門一樣（使用者 2026-12-18 要求）。
+	// 門：鉸鏈在格子右邊，開大約 95 度，寬度和 5 那格的門一樣（使用者 2026-12-18 要求）。
 	// B 格在視線中心的下方，外緣靠近玩家所以上下緣都往下斜：5 那格的門上緣在視線高度幾乎水平、下緣往下 0.14 格，
 	// 照同樣的透視比例，B 格低一格，上緣往下約 0.14 格、下緣往下約 0.28 格
 	const float h = y2 - y1, ow = c * magic5_door_w, top_drop = h * 0.14f, bot_drop = h * 0.28f;
 	// 樣式跟 5 那格的門一樣（使用者 2026-12-18 要求）：門背面黑色，外緣一條灰色的門厚度
-	draw_quad({x1, y1, x1 - ow, y1 + top_drop, x1 - ow, y2 + bot_drop, x1, y2}, al_map_rgb(24, 24, 28), edge, 1.5f);
-	draw_quad({x1 - ow - 3, y1 + top_drop + 1, x1 - ow, y1 + top_drop, x1 - ow, y2 + bot_drop, x1 - ow - 3, y2 + bot_drop - 1},
+	draw_quad({x2, y1, x2 + ow, y1 + top_drop, x2 + ow, y2 + bot_drop, x2, y2}, al_map_rgb(24, 24, 28), edge, 1.5f);
+	draw_quad({x2 + ow + 3, y1 + top_drop + 1, x2 + ow, y1 + top_drop, x2 + ow, y2 + bot_drop, x2 + ow + 3, y2 + bot_drop - 1},
 		al_map_rgb(150, 150, 156), edge, 0.8f);
 }
 
