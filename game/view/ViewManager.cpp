@@ -1230,11 +1230,15 @@ ViewManager::draw() {
 
 	// 左上角：視角名稱；下方：滑鼠指到的熱點名稱
 	// 左上角的視角名稱：牆和天花板貼了深色壁紙後看不清楚，有壁紙時改成白字加一點陰影（使用者 2026-12-18 改壁紙時順便調整）
-	if(!v->wallpaper_path.empty() && !v->is_closeup) {
-		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgba(0, 0, 0, 160), 13, 11, 0, v->title.c_str());
-		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(245, 235, 220), 12, 10, 0, v->title.c_str());
-	} else
-		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(60, 60, 60), 12, 10, 0, v->title.c_str());
+	// 使用者 2026-12-19 要求把左上角的字拿掉；要再顯示，把 show_view_title 改回 true
+	constexpr bool show_view_title = false;
+	if(show_view_title) {
+		if(!v->wallpaper_path.empty() && !v->is_closeup) {
+			al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgba(0, 0, 0, 160), 13, 11, 0, v->title.c_str());
+			al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(245, 235, 220), 12, 10, 0, v->title.c_str());
+		} else
+			al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(60, 60, 60), 12, 10, 0, v->title.c_str());
+	}
 	if(hovered && !hovered->label.empty())
 		al_draw_text(FC->caviar_dreams[FontSize::MEDIUM], al_map_rgb(230, 140, 0),
 			W / 2., v->is_closeup ? H - 100 : H - 50, ALLEGRO_ALIGN_CENTRE, hovered->label.c_str());

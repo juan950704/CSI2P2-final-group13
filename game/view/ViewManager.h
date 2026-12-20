@@ -108,7 +108,7 @@ public:
 	// 在主要視角按 Esc 會設成 true，Game 看到就結束遊戲
 	bool quit_requested = false;
 	bool escape_requested = false; // 打開出口門之後再點門：逃脫成功（使用者 2026-12-18 要求）
-	static constexpr int time_limit_sec = 15 * 60; // 15 分鐘倒數計時（使用者 2026-12-18 要求）
+	static constexpr int time_limit_sec = 30 * 60; // 30 分鐘倒數計時（使用者 2026-12-19 要求，原本 15 分鐘）
 	// 還剩幾秒（不會小於 0）；時間到的時候 Game 會切到失敗畫面
 	int seconds_left() const;
 	// 按了右側欄的 MENU 按鈕會設成 true，Game 看到就暫停（Game 要自己把它設回 false）

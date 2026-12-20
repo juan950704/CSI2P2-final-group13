@@ -153,6 +153,32 @@ continue_button() {
 }
 
 /**
+ * @brief 畫面左上角的暫停鍵（使用者 2026-12-20 要求）：遊戲中點它打開暫停畫面，暫停中點它（顯示成播放鍵）回到遊戲。
+ * 跟按 P 是同一個功能。
+ */
+static Rectangle
+pause_button() {
+	return Rectangle(12, 12, 60, 60);
+}
+
+static void
+draw_pause_button(bool paused) {
+	DataCenter *DC = DataCenter::get_instance();
+	const Rectangle b = pause_button();
+	const bool hover = DC->mouse.overlap(b);
+	al_draw_filled_rounded_rectangle(b.x1, b.y1, b.x2, b.y2, 8, 8, hover ? al_map_rgba(60, 60, 60, 230) : al_map_rgba(0, 0, 0, 170));
+	al_draw_rounded_rectangle(b.x1, b.y1, b.x2, b.y2, 8, 8, al_map_rgb(255, 255, 255), hover ? 2.5f : 1.5f);
+	const float cx = b.center_x(), cy = b.center_y(), s = (b.x2 - b.x1) * 0.22f;
+	const ALLEGRO_COLOR white = al_map_rgb(255, 255, 255);
+	if(paused) // 播放鍵（三角形）：點了繼續
+		al_draw_filled_triangle(cx - s * 0.8f, cy - s, cx - s * 0.8f, cy + s, cx + s * 1.1f, cy, white);
+	else { // 暫停鍵（兩條直線）
+		al_draw_filled_rectangle(cx - s * 0.9f, cy - s, cx - s * 0.25f, cy + s, white);
+		al_draw_filled_rectangle(cx + s * 0.25f, cy - s, cx + s * 0.9f, cy + s, white);
+	}
+}
+
+/**
  * @brief 開始選單（使用者 2026-12-18 要求：用一張圖當選單）右下角 START 按鈕的位置。
  */
 static Rectangle
@@ -162,8 +188,6 @@ start_button() {
 	return Rectangle(W - 270, H - 110, W - 40, H - 40);
 }
 constexpr char menu_img_path[] = "./assets/image/menu.png";
-constexpr char escaped_img_path[] = "./assets/image/escaped.png"; // 逃脫成功（使用者 2026-12-18 提供的圖）
-constexpr char time_up_img_path[] = "./assets/image/time_up.png"; // 時間到（使用者 2026-12-18 提供的圖）
 
 /**
  * @brief 把一張圖畫滿整個視窗。cover = true：等比例放大到蓋滿（多的裁掉，keep_top 時只從下面裁，上緣的字才不會被切掉）；
@@ -217,15 +241,19 @@ Game::game_update() {
 			}
 			break;
 		} case STATE::ROOM: {
-			if(DC->key_state[ALLEGRO_KEY_P] && !DC->prev_key_state[ALLEGRO_KEY_P]) {
+			// 暫停：按 P 或點左上角的暫停鍵（這一格切到 PAUSE，下面就不會把這一下當成點房間）
+			const bool clicked = DC->mouse_state[1] && !DC->prev_mouse_state[1];
+			if((DC->key_state[ALLEGRO_KEY_P] && !DC->prev_key_state[ALLEGRO_KEY_P])
+				|| (clicked && DC->mouse.overlap(pause_button()))) {
 				debug_log("<Game> state: change to PAUSE\n");
 				state = STATE::PAUSE;
 			}
 			break;
 		} case STATE::PAUSE: {
-			// 選單打開中：點 CONTINUE、再點一次右側欄的 MENU、按 P 或 Esc 都會回到遊戲
+			// 暫停中：點 CONTINUE、點左上角的播放鍵、再點一次右側欄的 MENU、按 P 或 Esc 都會回到遊戲
 			bool clicked = DC->mouse_state[1] && !DC->prev_mouse_state[1];
 			bool resume = (clicked && DC->mouse.overlap(continue_button()))
+				|| (clicked && DC->mouse.overlap(pause_button()))
 				|| (clicked && DC->mouse.overlap(view_manager->menu_button()))
 				|| (DC->key_state[ALLEGRO_KEY_P] && !DC->prev_key_state[ALLEGRO_KEY_P])
 				|| (DC->key_state[ALLEGRO_KEY_ESCAPE] && !DC->prev_key_state[ALLEGRO_KEY_ESCAPE]);
@@ -285,8 +313,26 @@ Game::game_draw() {
 
 	// Flush the screen first.
 	al_clear_to_color(al_map_rgb(100, 100, 100));
-	if(state == STATE::ESCAPED) draw_fullscreen_image(escaped_img_path, false); // 黑底的圖：整張放進來，旁邊補黑
-	if(state == STATE::TIME_UP) draw_fullscreen_image(time_up_img_path, true);  // 壁紙底的圖：蓋滿整個畫面
+	// 結束畫面（使用者 2026-12-20 要求，取代原本的兩張圖）：ADLaM Display 字型，
+	// 逃脫成功是白底黑字 Escaped，下面小一點寫用了多久；時間到是黑底白字 You Failed
+	if(state == STATE::ESCAPED || state == STATE::TIME_UP) {
+		static ALLEGRO_FONT *end_big = al_load_ttf_font("./assets/font/ADLaMDisplay-Regular.ttf", 120, 0);
+		static ALLEGRO_FONT *end_small = al_load_ttf_font("./assets/font/ADLaMDisplay-Regular.ttf", 40, 0);
+		const bool won = (state == STATE::ESCAPED);
+		const ALLEGRO_COLOR bg = won ? al_map_rgb(255, 255, 255) : al_map_rgb(0, 0, 0);
+		const ALLEGRO_COLOR fg = won ? al_map_rgb(0, 0, 0) : al_map_rgb(255, 255, 255);
+		al_clear_to_color(bg);
+		const float cx = DC->window_width / 2.f, cy = DC->window_height / 2.f;
+		if(end_big) {
+			const float big_h = al_get_font_line_height(end_big);
+			const float y = won ? cy - big_h * 0.75f : cy - big_h / 2;
+			al_draw_text(end_big, fg, cx, y, ALLEGRO_ALIGN_CENTRE, won ? "Escaped" : "You Failed");
+			if(won && end_small) {
+				const int used = ViewManager::time_limit_sec - view_manager->seconds_left(); // 用了幾秒
+				al_draw_textf(end_small, fg, cx, y + big_h * 1.05f, ALLEGRO_ALIGN_CENTRE, "using time: %02d:%02d", used / 60, used % 60);
+			}
+		}
+	}
 	if(state == STATE::START) {
 		// 開始選單：圖片等比例放大到蓋滿整個視窗（多出來的部分從上下或左右裁掉），右下角黑底白字的 START
 		draw_fullscreen_image(menu_img_path, true);
@@ -314,7 +360,7 @@ Game::game_draw() {
 		al_draw_filled_rounded_rectangle(W / 2 - 200, H / 2 - 130, W / 2 + 200, H / 2 + 130, 12, 12, al_map_rgb(45, 45, 50));
 		al_draw_rounded_rectangle(W / 2 - 200, H / 2 - 130, W / 2 + 200, H / 2 + 130, 12, 12, al_map_rgb(20, 20, 20), 3);
 		al_draw_text(FC->caviar_dreams[FontSize::LARGE], al_map_rgb(235, 235, 235),
-			W / 2, H / 2 - 100, ALLEGRO_ALIGN_CENTRE, "MENU");
+			W / 2, H / 2 - 100, ALLEGRO_ALIGN_CENTRE, "PAUSED");
 		Rectangle btn = continue_button();
 		bool hover = DC->mouse.overlap(btn);
 		al_draw_filled_rounded_rectangle(btn.x1, btn.y1, btn.x2, btn.y2, 8, 8,
@@ -323,6 +369,7 @@ Game::game_draw() {
 		al_draw_text(font, al_map_rgb(255, 255, 255), btn.center_x(), btn.center_y() - al_get_font_line_height(font) / 2.,
 			ALLEGRO_ALIGN_CENTRE, "CONTINUE");
 	}
+	if(state == STATE::ROOM || state == STATE::PAUSE) draw_pause_button(state == STATE::PAUSE); // 畫在暫停的暗幕上面，暫停中也點得到
 	al_flip_display();
 }
 
